@@ -153,7 +153,11 @@ final class VPhoneLaunchpadModel {
         // An unfinished install reopens its own sheet instead.
         if panel == nil {
             if bundles.progress == nil || bundles.progress?.isFinished == true {
-                panel = !host.requiredPassed ? .hostSetup : !bundles.isReady ? .coreBundle : nil
+                if case .unconfigured = helper.state, bundles.isReady {
+                    panel = nil
+                } else {
+                    panel = !host.requiredPassed ? .hostSetup : !bundles.isReady ? .coreBundle : nil
+                }
             } else {
                 panel = .bundleInstall
             }
