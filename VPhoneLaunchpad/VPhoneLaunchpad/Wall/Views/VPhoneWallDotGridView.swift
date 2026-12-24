@@ -116,10 +116,23 @@ final class VPhoneWallDivider: NSView {
     }
 }
 
-/// Header strip that lets users drag the frameless-titlebar window from empty space.
+/// Header strip that lets users drag the frameless-titlebar window from empty
+/// space and double-click to zoom or minimize according to macOS settings.
 class VPhoneWallDraggableView: NSView {
     override func mouseDown(with event: NSEvent) {
-        window?.performDrag(with: event)
+        guard let window else { return }
+        if event.clickCount == 2 {
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "Minimize":
+                window.miniaturize(nil)
+            case "None":
+                break
+            default:
+                window.zoom(nil)
+            }
+            return
+        }
+        window.performDrag(with: event)
     }
 }
 

@@ -13,7 +13,7 @@ final class VPhoneWallDisplayView: NSView {
         case metalZeroCopy
     }
 
-    var onTouchBegin: ((VPhoneWallNormalizedPoint) -> Void)?
+    var onTouchBegin: ((VPhoneWallNormalizedPoint, Int) -> Void)?
     var onTouchMove: ((VPhoneWallNormalizedPoint) -> Void)?
     var onTouchEnd: ((VPhoneWallNormalizedPoint) -> Void)?
     var onScroll: ((String, Double, Double, VPhoneWallNormalizedPoint) -> Void)?
@@ -40,6 +40,8 @@ final class VPhoneWallDisplayView: NSView {
     private var currentProfile: VPhoneWallStreamProfile = .suspended
     private var sourceSize = CGSize(width: 1179, height: 2556)
     private var isDraggingTouch = false
+    private var scrollTouchPoint: NSPoint?
+    private var scrollPendingDelta: CGPoint = .zero
     private var tracking: NSTrackingArea?
     private var negotiateTask: Task<Void, Never>?
 
@@ -81,6 +83,10 @@ final class VPhoneWallDisplayView: NSView {
 
     override var acceptsFirstResponder: Bool {
         acceptsKeyboardInput
+    }
+
+    override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
+        true
     }
 
     override func layout() {
@@ -309,6 +315,38 @@ final class VPhoneWallDisplayView: NSView {
         return VPhoneWallNormalizedPoint(x: nx, y: ny)
     }
 
+    /// Computes iOS digitizer edge bitmask (`1` top, `2` bottom, `4` right, `8` left, `0` none)
+    /// when a touch starts near the display edge — required by SpringBoard/UIKit for Lock Screen
+    /// unlock, Home indicator swipe-up, Control Center, and Back edge-pan gestures.
+    nonisolated static func hitTestEdge(_ localPoint: NSPoint, in rect: NSRect) -> Int {
+        guard rect.width > 0, rect.height > 0 else { return 0 }
+        let bottomThreshold = max(24, rect.height * 0.085)
+        let topThreshold = max(22, rect.height * 0.065)
+        let sideThreshold = max(16, rect.width * 0.07)
+
+        let leftDist = localPoint.x - rect.minX
+        let rightDist = rect.maxX - localPoint.x
+        let bottomDist = localPoint.y - rect.minY
+        let topDist = rect.maxY - localPoint.y
+
+        let candidates: [(edge: Int, dist: CGFloat, limit: CGFloat)] = [
+            (2, bottomDist, bottomThreshold),
+            (1, topDist, topThreshold),
+            (8, leftDist, sideThreshold),
+            (4, rightDist, sideThreshold),
+        ]
+        var bestEdge = 0
+        var bestRatio: CGFloat = 1.0
+        for item in candidates where item.dist < item.limit {
+            let ratio = item.dist / item.limit
+            if ratio < bestRatio {
+                bestRatio = ratio
+                bestEdge = item.edge
+            }
+        }
+        return bestEdge
+    }
+
     // MARK: - Mouse & Keyboard Events
 
     override func mouseEntered(with _: NSEvent) {
@@ -320,6 +358,7 @@ final class VPhoneWallDisplayView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        finishScrollTouchIfNeeded()
         if acceptsKeyboardInput {
             window?.makeFirstResponder(self)
         }
@@ -328,10 +367,12 @@ final class VPhoneWallDisplayView: NSView {
             return
         }
         guard isInteractionEnabled else { return }
+        let rect = videoRect
         let local = convert(event.locationInWindow, from: nil)
-        guard let normalized = Self.normalizePoint(local, in: videoRect) else { return }
+        guard let normalized = Self.normalizePoint(local, in: rect) else { return }
+        let edge = Self.hitTestEdge(local, in: rect)
         isDraggingTouch = true
-        onTouchBegin?(normalized)
+        onTouchBegin?(normalized, edge)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -354,22 +395,111 @@ final class VPhoneWallDisplayView: NSView {
         onTouchEnd?(VPhoneWallNormalizedPoint(x: nx, y: ny))
     }
 
+    /// Replays Mac trackpad two-finger scrolling as a smooth synthetic iOS
+    /// finger swipe (`input.touch`), matching native `VPhoneVirtualMachineView`:
+    /// ignores momentum so iOS decelerates naturally, and snaps upward swipes
+    /// starting in the bottom 15% Home strip to the bottom edge (`edge = 2`)
+    /// so two-finger swipe-up unlocks the Lock Screen and goes Home.
     override func scrollWheel(with event: NSEvent) {
         guard isInteractionEnabled else {
             super.scrollWheel(with: event)
             return
         }
-        let local = convert(event.locationInWindow, from: nil)
-        guard let normalized = Self.normalizePoint(local, in: videoRect) else {
+        let rect = videoRect
+        let pointer = convert(event.locationInWindow, from: nil)
+        guard rect.contains(pointer) else {
+            finishScrollTouchIfNeeded()
             super.scrollWheel(with: event)
             return
         }
-        let phase: String = switch event.phase {
-        case .began: "began"
-        case .ended, .cancelled: "ended"
-        default: "changed"
+
+        // Ignore AppKit momentum so iOS applies its own natural deceleration.
+        guard event.momentumPhase.isEmpty else {
+            finishScrollTouchIfNeeded()
+            return
         }
-        onScroll?(phase, Double(event.scrollingDeltaX), Double(event.scrollingDeltaY), normalized)
+
+        // Match VPhoneVirtualMachineView+TrackpadGestures physical finger direction.
+        var dx = -event.scrollingDeltaX
+        var dy = event.scrollingDeltaY
+        if event.isDirectionInvertedFromDevice {
+            dx = -dx
+            dy = -dy
+        }
+        let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1.5 : 8.0
+        let delta = CGPoint(x: dx * scale, y: dy * scale)
+
+        switch event.phase {
+        case .began, .mayBegin:
+            finishScrollTouchIfNeeded()
+            applyScrollDelta(delta, pointer: pointer, in: rect)
+        case .ended, .cancelled:
+            applyScrollDelta(delta, pointer: pointer, in: rect)
+            finishScrollTouchIfNeeded()
+        default:
+            applyScrollDelta(delta, pointer: pointer, in: rect)
+            if event.phase.isEmpty {
+                finishScrollTouchIfNeeded()
+            }
+        }
+    }
+
+    private func applyScrollDelta(_ delta: CGPoint, pointer: NSPoint, in rect: NSRect) {
+        guard delta != .zero else { return }
+        if scrollTouchPoint == nil {
+            scrollPendingDelta.x += delta.x
+            scrollPendingDelta.y += delta.y
+            guard hypot(scrollPendingDelta.x, scrollPendingDelta.y) >= 3 else { return }
+            let carry = scrollPendingDelta
+            scrollPendingDelta = .zero
+
+            // If swiping upward starting near the bottom Home bar strip, snap to bottom edge with edge=2.
+            let bottomFraction = (pointer.y - rect.minY) / max(1, rect.height)
+            let startPoint: NSPoint
+            let edge: Int
+            if carry.y > abs(carry.x), bottomFraction <= 0.16 {
+                startPoint = NSPoint(x: pointer.x, y: rect.minY + 1)
+                edge = 2
+            } else {
+                startPoint = pointer
+                edge = Self.hitTestEdge(pointer, in: rect)
+            }
+            scrollTouchPoint = startPoint
+            let normStart = VPhoneWallNormalizedPoint(
+                x: Double((startPoint.x - rect.minX) / rect.width),
+                y: Double(1.0 - (startPoint.y - rect.minY) / rect.height),
+            )
+            onTouchBegin?(normStart, edge)
+            advanceScrollTouch(by: carry, in: rect)
+            return
+        }
+        advanceScrollTouch(by: delta, in: rect)
+    }
+
+    private func advanceScrollTouch(by delta: CGPoint, in rect: NSRect) {
+        guard let current = scrollTouchPoint else { return }
+        let next = NSPoint(
+            x: min(max(current.x + delta.x, rect.minX), rect.maxX),
+            y: min(max(current.y + delta.y, rect.minY), rect.maxY),
+        )
+        scrollTouchPoint = next
+        let norm = VPhoneWallNormalizedPoint(
+            x: Double((next.x - rect.minX) / rect.width),
+            y: Double(1.0 - (next.y - rect.minY) / rect.height),
+        )
+        onTouchMove?(norm)
+    }
+
+    private func finishScrollTouchIfNeeded() {
+        scrollPendingDelta = .zero
+        guard let current = scrollTouchPoint else { return }
+        scrollTouchPoint = nil
+        let rect = videoRect
+        let norm = VPhoneWallNormalizedPoint(
+            x: rect.width > 0 ? Double((current.x - rect.minX) / rect.width) : 0.5,
+            y: rect.height > 0 ? Double(1.0 - (current.y - rect.minY) / rect.height) : 0.5,
+        )
+        onTouchEnd?(norm)
     }
 
     override func keyDown(with event: NSEvent) {

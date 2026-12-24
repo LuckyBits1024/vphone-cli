@@ -237,12 +237,12 @@ final class VPhoneWallFocusWindowController: NSWindowController, NSWindowDelegat
     }
 
     private func wireDisplayInput() {
-        displayView.onTouchBegin = { [weak self] point in
+        displayView.onTouchBegin = { [weak self] point, edge in
             guard let self else { return }
             let targets = self.resolvedInputTargets()
             self.wall.sync.activeLeader = self.machine
             self.wall.sync.flashRipples(on: targets, excluding: self.machine, at: point)
-            self.wall.inputRouter.beginTouch(at: point, targets: targets)
+            self.wall.inputRouter.beginTouch(at: point, edge: edge, targets: targets)
         }
         displayView.onTouchMove = { [weak self] point in
             self?.wall.inputRouter.moveTouch(to: point)

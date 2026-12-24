@@ -221,9 +221,14 @@ struct DeviceWallTests {
         // Top-left in AppKit (x=100, y=400) -> (0, 0) in iOS
         let topLeft = VPhoneWallDisplayView.normalizePoint(NSPoint(x: 100, y: 399.999), in: video)
         expect(topLeft != nil && abs(topLeft!.x - 0.0) < 0.01 && abs(topLeft!.y - 0.0) < 0.01, "top-left normalization mismatch")
-        // Center -> (0.5, 0.5)
+        // Center -> (0.5, 0.5), no edge
         let center = VPhoneWallDisplayView.normalizePoint(NSPoint(x: 200, y: 200), in: video)
         expect(center != nil && abs(center!.x - 0.5) < 0.01 && abs(center!.y - 0.5) < 0.01, "center normalization mismatch")
+        expect(VPhoneWallDisplayView.hitTestEdge(NSPoint(x: 200, y: 200), in: video) == 0, "center touch should have edge 0")
+        expect(VPhoneWallDisplayView.hitTestEdge(NSPoint(x: 200, y: 6), in: video) == 2, "bottom edge should report edge 2")
+        expect(VPhoneWallDisplayView.hitTestEdge(NSPoint(x: 200, y: 394), in: video) == 1, "top edge should report edge 1")
+        expect(VPhoneWallDisplayView.hitTestEdge(NSPoint(x: 104, y: 200), in: video) == 8, "left edge should report edge 8")
+        expect(VPhoneWallDisplayView.hitTestEdge(NSPoint(x: 296, y: 200), in: video) == 4, "right edge should report edge 4")
     }
 
     // MARK: - 7. Shared Frame Header ABI

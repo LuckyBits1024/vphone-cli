@@ -519,13 +519,13 @@ final class VPhoneWallController: VPhoneViewController, NSCollectionViewDataSour
                 onHover: { [weak self] hovering in
                     self?.wall.pacer.setHovered(hovering ? path : nil)
                 },
-                onTouchBegin: { [weak self] pt in
+                onTouchBegin: { [weak self] pt, edge in
                     guard let self else { return }
                     let targets = self.wall.sync.resolvedTargets(origin: path, eligibleRunning: self.wall.eligibleSyncRunningPaths)
                     self.wall.sync.activeLeader = path
                     self.wall.pacer.setInteracting(Set(targets))
                     self.wall.sync.flashRipples(on: targets, excluding: path, at: pt)
-                    self.wall.inputRouter.beginTouch(at: pt, targets: targets)
+                    self.wall.inputRouter.beginTouch(at: pt, edge: edge, targets: targets)
                 },
                 onTouchMove: { [weak self] pt in
                     self?.wall.inputRouter.moveTouch(to: pt)

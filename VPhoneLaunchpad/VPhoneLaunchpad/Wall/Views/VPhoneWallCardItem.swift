@@ -17,7 +17,7 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
         var onSwitchToWall: () -> Void
         var onOpenConsole: () -> Void
         var onHover: (Bool) -> Void
-        var onTouchBegin: (VPhoneWallNormalizedPoint) -> Void
+        var onTouchBegin: (VPhoneWallNormalizedPoint, Int) -> Void
         var onTouchMove: (VPhoneWallNormalizedPoint) -> Void
         var onTouchEnd: (VPhoneWallNormalizedPoint) -> Void
         var onScroll: (String, Double, Double, VPhoneWallNormalizedPoint) -> Void
@@ -168,7 +168,7 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
 
         displayView.onDoubleClick = { [weak self] in self?.callbacks?.onFocus() }
         displayView.onHoverChanged = { [weak self] hovering in self?.callbacks?.onHover(hovering) }
-        displayView.onTouchBegin = { [weak self] pt in self?.callbacks?.onTouchBegin(pt) }
+        displayView.onTouchBegin = { [weak self] pt, edge in self?.callbacks?.onTouchBegin(pt, edge) }
         displayView.onTouchMove = { [weak self] pt in self?.callbacks?.onTouchMove(pt) }
         displayView.onTouchEnd = { [weak self] pt in self?.callbacks?.onTouchEnd(pt) }
         displayView.onScroll = { [weak self] ph, dx, dy, pt in self?.callbacks?.onScroll(ph, dx, dy, pt) }
