@@ -117,7 +117,8 @@ public struct VPhoneAPIClient: Sendable {
         case "https": components.scheme = "wss"
         default: throw VPhoneAPIError(code: "url", message: "API URL must use HTTP or HTTPS")
         }
-        components.path = (components.path as NSString).appendingPathComponent("v1/events")
+        let joinedPath = (components.path as NSString).appendingPathComponent("v1/events")
+        components.path = joinedPath.hasPrefix("/") ? joinedPath : "/\(joinedPath)"
         // The token travels as a query item, which any WebSocket client can
         // send; the proxy removes it before vphoned sees the request.
         if let token {

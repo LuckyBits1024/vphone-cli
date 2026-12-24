@@ -16,10 +16,15 @@ mkdir -p "$core"
     "$repo/VPhoneKit/VPhoneCoreKit/Support/VPhoneHostScreenProtocol.swift" \
     "$repo/VPhoneKit/VPhoneCoreKit/Support/VPhoneSharedFrameHeader.swift"
 
+/usr/bin/xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library -target arm64-apple-macos15.0 \
+    -emit-module -emit-library -static -module-name VPhoneExternalAccessKit \
+    -emit-module-path "$core/VPhoneExternalAccessKit.swiftmodule" -o "$core/libVPhoneExternalAccessKit.a" \
+    "$repo/VPhoneKit/VPhoneExternalAccessKit/VPhoneAPIClient.swift"
+
 /usr/bin/xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library -default-isolation MainActor \
     -enable-upcoming-feature InferIsolatedConformances -enable-upcoming-feature NonisolatedNonsendingByDefault \
     -target arm64-apple-macos15.0 \
-    -I "$core" -L "$core" -lVPhoneCoreKit \
+    -I "$core" -L "$core" -lVPhoneCoreKit -lVPhoneExternalAccessKit \
     "$launchpad/VPhoneLaunchpadShared/VPhoneLaunchpadControl.swift" \
     "$launchpad/VPhoneLaunchpad/Machines/VPhoneLaunchpadMachine.swift" \
     "$launchpad/VPhoneLaunchpad/Wall/Model/VPhoneWallTypes.swift" \

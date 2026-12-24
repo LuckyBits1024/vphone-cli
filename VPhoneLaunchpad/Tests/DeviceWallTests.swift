@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import VPhoneCoreKit
+import VPhoneExternalAccessKit
 
 @main
 struct DeviceWallTests {
@@ -264,6 +265,15 @@ struct DeviceWallTests {
     static func testAPIListenParser() {
         let valid = VPhoneWallEndpoint.parseAPIListenURL(in: "[api] HTTP/WebSocket API: http://127.0.0.1:54321")
         expect(valid?.port == 54321, "should parse loopback port 54321")
+        if let valid {
+            let client = VPhoneAPIClient(baseURL: valid, token: "deadbeef")
+            do {
+                let ws = try client.openWebSocket()
+                Task { await ws.close() }
+            } catch {
+                expect(false, "openWebSocket must succeed for root loopback URL without trailing slash: \(error)")
+            }
+        }
         let nonLoopback = VPhoneWallEndpoint.parseAPIListenURL(in: "[api] HTTP/WebSocket API: http://0.0.0.0:8765")
         expect(nonLoopback == nil, "must reject non-loopback API URL")
     }

@@ -25,7 +25,13 @@ final class VPhoneWallInputRouter {
                 return socket
             }
             let client = VPhoneAPIClient(baseURL: endpoint.baseURL, token: endpoint.token)
-            guard let ws = try? client.openWebSocket() else { return nil }
+            let ws: VPhoneAPIWebSocket
+            do {
+                ws = try client.openWebSocket()
+            } catch {
+                NSLog("[wall-input] openWebSocket failed for %@ (%@): %@", endpoint.name, endpoint.baseURL.absoluteString, String(describing: error))
+                return nil
+            }
             socket = ws
             drainTask = Task.detached { [weak self, ws] in
                 while !Task.isCancelled {
