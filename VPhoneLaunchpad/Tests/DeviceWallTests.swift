@@ -287,14 +287,28 @@ struct DeviceWallTests {
         expect(startReq?.option("targets") == "p1,p2", "wall start targets")
         expect(startReq?.flag("wait") == true && startReq?.flag("force") == true, "wall start flags")
 
-        let tapReq = try? VPhoneLaunchpadControlRequest.parse(["wall", "tap", "--selected", "--x", "0.5", "--y", "0.25"], foreground: &fg)
+        let tapReq = try? VPhoneLaunchpadControlRequest.parse(["wall", "tap", "--selected", "--x", "0.5", "--y", "0.25", "--profile", "human", "--jitter", "0.8", "--stagger-ms", "120"], foreground: &fg)
         expect(tapReq?.command == "wall.tap", "wall tap command name")
         expect(tapReq?.flag("selected") == true, "wall tap --selected")
         expect(tapReq?.option("x") == "0.5" && tapReq?.option("y") == "0.25", "wall tap coords")
+        expect(tapReq?.option("profile") == "human" && tapReq?.option("jitter") == "0.8" && tapReq?.option("stagger-ms") == "120", "wall tap human options")
 
-        let swipeReq = try? VPhoneLaunchpadControlRequest.parse(["wall", "swipe", "--all", "--from", "0.5,0.8", "--to", "0.5,0.2", "--ms", "300"], foreground: &fg)
+        let dtapReq = try? VPhoneLaunchpadControlRequest.parse(["wall", "double-tap", "--all", "--x", "0.5", "--y", "0.5", "--interval", "0.12"], foreground: &fg)
+        expect(dtapReq?.command == "wall.double-tap" && dtapReq?.option("interval") == "0.12", "wall double-tap options")
+
+        let lpReq = try? VPhoneLaunchpadControlRequest.parse(["wall", "long-press", "--all", "--x", "0.5", "--y", "0.5", "--seconds", "1.5"], foreground: &fg)
+        expect(lpReq?.command == "wall.long-press" && lpReq?.option("seconds") == "1.5", "wall long-press options")
+
+        let swipeReq = try? VPhoneLaunchpadControlRequest.parse(["wall", "swipe", "--all", "--from", "0.5,0.8", "--to", "0.5,0.2", "--ms", "300", "--profile", "flick", "--handedness", "left", "--edge", "2", "--no-imu"], foreground: &fg)
         expect(swipeReq?.command == "wall.swipe", "wall swipe command name")
         expect(swipeReq?.option("from") == "0.5,0.8" && swipeReq?.option("to") == "0.5,0.2", "wall swipe coords")
+        expect(swipeReq?.option("profile") == "flick" && swipeReq?.option("handedness") == "left" && swipeReq?.option("edge") == "2" && swipeReq?.flag("no-imu") == true, "wall swipe human options")
+
+        let typeReq = try? VPhoneLaunchpadControlRequest.parse(["wall", "type", "hello world", "--all", "--jitter", "0.6"], foreground: &fg)
+        expect(typeReq?.command == "wall.type" && typeReq?.arguments == ["hello world"] && typeReq?.option("jitter") == "0.6", "wall type options")
+
+        let hpReq = try? VPhoneLaunchpadControlRequest.parse(["wall", "human-profile", "--all", "--enabled", "true", "--swipe-profile", "human", "--imu", "true", "--jitter", "1.0"], foreground: &fg)
+        expect(hpReq?.command == "wall.human-profile" && hpReq?.option("enabled") == "true" && hpReq?.option("swipe-profile") == "human", "wall human-profile options")
 
         let ipaReq = try? VPhoneLaunchpadControlRequest.parse(["wall", "install-ipa", "/tmp/demo.ipa", "--targets", "p1,p2", "--launch"], foreground: &fg)
         expect(ipaReq?.command == "wall.install-ipa", "wall install-ipa command name")

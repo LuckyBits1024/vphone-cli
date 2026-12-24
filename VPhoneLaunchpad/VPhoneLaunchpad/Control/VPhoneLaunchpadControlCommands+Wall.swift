@@ -282,56 +282,100 @@ extension VPhoneLaunchpadControlCommands {
         return batchEnvelope(command: "wall.resume", results: rows)
     }
 
-    // MARK: - wall tap / swipe / key / paste
+    // MARK: - wall tap / double-tap / long-press / swipe / type / human-profile / key / paste
 
     func wallTap(_ request: VPhoneLaunchpadControlRequest) async throws -> Any {
-        guard let xStr = request.option("x"), let yStr = request.option("y"),
-              let x = Double(xStr), let y = Double(yStr),
-              (0.0 ... 1.0).contains(x), (0.0 ... 1.0).contains(y)
-        else {
-            throw VPhoneLaunchpadError("wall tap requires --x and --y in 0..1 (normalized coordinates).")
+        let point = try Self.parseTapCoordinates(request, usage: "wall tap")
+        let profile = request.option("profile") ?? "human"
+        guard ["human", "linear"].contains(profile) else {
+            throw VPhoneLaunchpadError("wall tap --profile must be human or linear.")
         }
+        let jitter = try Self.parseOptionalJitter(request)
+        let staggerMs = try Self.parseOptionalStaggerMs(request)
         let targets = try await resolveWallTargets(request, runningOnlyForAll: true)
-        let point = VPhoneWallNormalizedPoint(x: x, y: y)
-        var outcomes: [WallActionOutcome] = []
-        await withTaskGroup(of: WallActionOutcome.self) { group in
-            for path in targets {
-                let isPaused = wall.pausedMachines.contains(path)
-                let ep = wall.endpoints[path]
-                group.addTask {
-                    if isPaused {
-                        return WallActionOutcome(path: path, ok: false, error: "machine is paused")
-                    }
-                    do {
-                        if let ep {
-                            let client = VPhoneAPIClient(baseURL: ep.baseURL, token: ep.token)
-                            _ = try await client.call("input.touch", params: ["phase": .string("down"), "x": .number(point.x), "y": .number(point.y)])
-                            try? await Task.sleep(for: .milliseconds(35))
-                            _ = try await client.call("input.touch", params: ["phase": .string("up"), "x": .number(point.x), "y": .number(point.y)])
-                        } else {
-                            _ = try await VPhoneLaunchpadGuestSocket.send(
-                                ["t": "rpc", "method": "input.touch", "params": ["phase": "down", "x": point.x, "y": point.y], "screen": false],
-                                in: path.url,
-                                timeout: 15,
-                            )
-                            try? await Task.sleep(for: .milliseconds(35))
-                            _ = try await VPhoneLaunchpadGuestSocket.send(
-                                ["t": "rpc", "method": "input.touch", "params": ["phase": "up", "x": point.x, "y": point.y], "screen": false],
-                                in: path.url,
-                                timeout: 15,
-                            )
-                        }
-                        return WallActionOutcome(path: path, ok: true)
-                    } catch {
-                        return WallActionOutcome(path: path, ok: false, error: VPhoneLaunchpadError.message(for: error))
-                    }
-                }
-            }
-            for await item in group {
-                outcomes.append(item)
-            }
-        }
+
+        var jsonParams: [String: VPhoneJSONValue] = [
+            "x": .number(point.x),
+            "y": .number(point.y),
+            "normalized": .bool(true),
+            "profile": .string(profile),
+        ]
+        if let jitter { jsonParams["jitter"] = .number(jitter) }
+        if request.flag("no-imu") { jsonParams["imu"] = .bool(false) }
+        if request.flag("no-pace") { jsonParams["pace"] = .bool(false) }
+
+        let outcomes = await runParallelHumanInput(
+            targets: targets,
+            method: "input.tap",
+            jsonParams: jsonParams,
+            staggerMs: staggerMs,
+        )
         return orderedEnvelope(command: "wall.tap", outcomes: outcomes, order: targets)
+    }
+
+    func wallDoubleTap(_ request: VPhoneLaunchpadControlRequest) async throws -> Any {
+        let point = try Self.parseTapCoordinates(request, usage: "wall double-tap")
+        let profile = request.option("profile") ?? "human"
+        guard ["human", "linear"].contains(profile) else {
+            throw VPhoneLaunchpadError("wall double-tap --profile must be human or linear.")
+        }
+        let jitter = try Self.parseOptionalJitter(request)
+        let staggerMs = try Self.parseOptionalStaggerMs(request)
+        let interval = request.option("interval").flatMap(Double.init)
+        let targets = try await resolveWallTargets(request, runningOnlyForAll: true)
+
+        var jsonParams: [String: VPhoneJSONValue] = [
+            "x": .number(point.x),
+            "y": .number(point.y),
+            "normalized": .bool(true),
+            "profile": .string(profile),
+        ]
+        if let interval { jsonParams["interval"] = .number(interval) }
+        if let jitter { jsonParams["jitter"] = .number(jitter) }
+        if request.flag("no-imu") { jsonParams["imu"] = .bool(false) }
+        if request.flag("no-pace") { jsonParams["pace"] = .bool(false) }
+
+        let outcomes = await runParallelHumanInput(
+            targets: targets,
+            method: "input.double_tap",
+            jsonParams: jsonParams,
+            staggerMs: staggerMs,
+        )
+        return orderedEnvelope(command: "wall.double-tap", outcomes: outcomes, order: targets)
+    }
+
+    func wallLongPress(_ request: VPhoneLaunchpadControlRequest) async throws -> Any {
+        let point = try Self.parseTapCoordinates(request, usage: "wall long-press")
+        let profile = request.option("profile") ?? "human"
+        guard ["human", "linear"].contains(profile) else {
+            throw VPhoneLaunchpadError("wall long-press --profile must be human or linear.")
+        }
+        let seconds = request.option("seconds").flatMap(Double.init) ?? 1.0
+        guard seconds.isFinite, seconds > 0, seconds <= 60 else {
+            throw VPhoneLaunchpadError("wall long-press --seconds must be between 0 and 60.")
+        }
+        let jitter = try Self.parseOptionalJitter(request)
+        let staggerMs = try Self.parseOptionalStaggerMs(request)
+        let targets = try await resolveWallTargets(request, runningOnlyForAll: true)
+
+        var jsonParams: [String: VPhoneJSONValue] = [
+            "x": .number(point.x),
+            "y": .number(point.y),
+            "seconds": .number(seconds),
+            "normalized": .bool(true),
+            "profile": .string(profile),
+        ]
+        if let jitter { jsonParams["jitter"] = .number(jitter) }
+        if request.flag("no-imu") { jsonParams["imu"] = .bool(false) }
+        if request.flag("no-pace") { jsonParams["pace"] = .bool(false) }
+
+        let outcomes = await runParallelHumanInput(
+            targets: targets,
+            method: "input.long_press",
+            jsonParams: jsonParams,
+            staggerMs: staggerMs,
+        )
+        return orderedEnvelope(command: "wall.long-press", outcomes: outcomes, order: targets)
     }
 
     func wallSwipe(_ request: VPhoneLaunchpadControlRequest) async throws -> Any {
@@ -341,59 +385,186 @@ extension VPhoneLaunchpadControlCommands {
         else {
             throw VPhoneLaunchpadError("wall swipe requires --from <x1,y1> and --to <x2,y2> in 0..1.")
         }
-        let durationMs = request.option("ms").flatMap(Int.init) ?? 300
-        let targets = try await resolveWallTargets(request, runningOnlyForAll: true)
-        let clampedMs = max(60, min(5000, durationMs))
-        let steps = max(4, min(25, clampedMs / 25))
-        let stepMs = clampedMs / steps
+        let profile = request.option("profile") ?? "human"
+        guard ["human", "flick", "drag", "linear"].contains(profile) else {
+            throw VPhoneLaunchpadError("wall swipe --profile must be human, flick, drag, or linear.")
+        }
+        let jitter = try Self.parseOptionalJitter(request)
+        let staggerMs = try Self.parseOptionalStaggerMs(request)
+        let handedness = request.option("handedness")
+        if let handedness, handedness != "right", handedness != "left" {
+            throw VPhoneLaunchpadError("wall swipe --handedness must be right or left.")
+        }
+        let edge: Int
+        if let edgeRaw = request.option("edge") {
+            guard let parsed = Int(edgeRaw), (0 ... 15).contains(parsed) else {
+                throw VPhoneLaunchpadError("wall swipe --edge must be an integer between 0 and 15.")
+            }
+            edge = parsed
+        } else {
+            edge = Self.inferEdge(from: from)
+        }
+        let explicitDurationSeconds: Double?
+        if let msRaw = request.option("ms") {
+            guard let ms = Double(msRaw), ms >= 30, ms <= 60_000 else {
+                throw VPhoneLaunchpadError("wall swipe --ms must be between 30 and 60000.")
+            }
+            explicitDurationSeconds = ms / 1000.0
+        } else {
+            explicitDurationSeconds = nil
+        }
 
+        let targets = try await resolveWallTargets(request, runningOnlyForAll: true)
+
+        var jsonParams: [String: VPhoneJSONValue] = [
+            "x1": .number(from.x),
+            "y1": .number(from.y),
+            "x2": .number(to.x),
+            "y2": .number(to.y),
+            "normalized": .bool(true),
+            "profile": .string(profile),
+        ]
+        if let seconds = explicitDurationSeconds { jsonParams["seconds"] = .number(seconds) }
+        if edge != 0 { jsonParams["edge"] = .number(Double(edge)) }
+        if let handedness { jsonParams["handedness"] = .string(handedness) }
+        if let jitter { jsonParams["jitter"] = .number(jitter) }
+        if request.flag("no-imu") { jsonParams["imu"] = .bool(false) }
+        if request.flag("no-pace") { jsonParams["pace"] = .bool(false) }
+
+        let outcomes = await runParallelHumanInput(
+            targets: targets,
+            method: "input.swipe",
+            jsonParams: jsonParams,
+            staggerMs: staggerMs,
+        )
+        return orderedEnvelope(command: "wall.swipe", outcomes: outcomes, order: targets)
+    }
+
+    func wallType(_ request: VPhoneLaunchpadControlRequest) async throws -> Any {
+        let text = request.arguments[0]
+        let profile = request.option("profile") ?? "human"
+        guard ["human", "linear"].contains(profile) else {
+            throw VPhoneLaunchpadError("wall type --profile must be human or linear.")
+        }
+        let jitter = try Self.parseOptionalJitter(request)
+        let staggerMs = try Self.parseOptionalStaggerMs(request)
+        let delayMs = request.option("delay-ms").flatMap(Double.init)
+        let targets = try await resolveWallTargets(request, runningOnlyForAll: true)
+
+        var jsonParams: [String: VPhoneJSONValue] = [
+            "text": .string(text),
+            "profile": .string(profile),
+        ]
+        if let delayMs { jsonParams["delay_ms"] = .number(delayMs) }
+        if let jitter { jsonParams["jitter"] = .number(jitter) }
+        if request.flag("no-imu") { jsonParams["imu"] = .bool(false) }
+        if request.flag("no-pace") { jsonParams["pace"] = .bool(false) }
+
+        let outcomes = await runParallelHumanInput(
+            targets: targets,
+            method: "input.type",
+            jsonParams: jsonParams,
+            staggerMs: staggerMs,
+        )
+        return orderedEnvelope(command: "wall.type", outcomes: outcomes, order: targets)
+    }
+
+    func wallHumanProfile(_ request: VPhoneLaunchpadControlRequest) async throws -> Any {
+        var jsonParams: [String: VPhoneJSONValue] = [:]
+
+        func parseBoolOption(_ key: String, paramName: String) throws {
+            guard let raw = request.option(key) else { return }
+            switch raw.lowercased() {
+            case "true", "1", "yes", "on":
+                jsonParams[paramName] = .bool(true)
+            case "false", "0", "no", "off":
+                jsonParams[paramName] = .bool(false)
+            default:
+                throw VPhoneLaunchpadError("--\(key) must be true or false.")
+            }
+        }
+
+        try parseBoolOption("enabled", paramName: "enabled")
+        try parseBoolOption("imu", paramName: "imu")
+        try parseBoolOption("idle-imu", paramName: "idle_imu")
+        try parseBoolOption("pacing", paramName: "pacing")
+
+        if let swipeProfile = request.option("swipe-profile") {
+            guard ["human", "flick", "drag", "linear"].contains(swipeProfile) else {
+                throw VPhoneLaunchpadError("--swipe-profile must be human, flick, drag, or linear.")
+            }
+            jsonParams["swipe_profile"] = .string(swipeProfile)
+        }
+        if let handedness = request.option("handedness") {
+            guard handedness == "right" || handedness == "left" else {
+                throw VPhoneLaunchpadError("--handedness must be right or left.")
+            }
+            jsonParams["handedness"] = .string(handedness)
+        }
+        if let jitter = try Self.parseOptionalJitter(request) {
+            jsonParams["jitter"] = .number(jitter)
+        }
+        if let hzRaw = request.option("sample-hz") {
+            guard let hz = Int(hzRaw), hz == 60 || hz == 120 else {
+                throw VPhoneLaunchpadError("--sample-hz must be 60 or 120.")
+            }
+            jsonParams["sample_hz"] = .number(Double(hz))
+        }
+
+        let targets = try await resolveWallTargets(request, runningOnlyForAll: true)
+        let outcomes = await runParallelHumanInput(
+            targets: targets,
+            method: "input.human_profile",
+            jsonParams: jsonParams,
+            staggerMs: 0,
+            includeResult: true,
+        )
+        return orderedEnvelope(command: "wall.human-profile", outcomes: outcomes, order: targets)
+    }
+
+    private func runParallelHumanInput(
+        targets: [VPhoneLaunchpadMachinePath],
+        method: String,
+        jsonParams: [String: VPhoneJSONValue],
+        staggerMs: Int,
+        includeResult: Bool = false,
+    ) async -> [WallActionOutcome] {
+        let encodedParams = (try? JSONEncoder().encode(VPhoneJSONValue.object(jsonParams))) ?? Data("{}".utf8)
         var outcomes: [WallActionOutcome] = []
         await withTaskGroup(of: WallActionOutcome.self) { group in
             for path in targets {
                 let isPaused = wall.pausedMachines.contains(path)
                 let ep = wall.endpoints[path]
+                // Optional per-device random start stagger so simultaneous multi-device runs
+                // do not begin at the exact same millisecond. Each guest's vphoned also draws
+                // independent OS entropy (no shared seed), so curves and micro-jitter differ per VM.
+                let delayMs = staggerMs > 0 ? Int.random(in: 0 ... staggerMs) : 0
                 group.addTask {
                     if isPaused {
                         return WallActionOutcome(path: path, ok: false, error: "machine is paused")
                     }
+                    if delayMs > 0 {
+                        try? await Task.sleep(for: .milliseconds(delayMs))
+                    }
                     do {
                         if let ep {
                             let client = VPhoneAPIClient(baseURL: ep.baseURL, token: ep.token)
-                            _ = try await client.call("input.touch", params: ["phase": .string("down"), "x": .number(from.x), "y": .number(from.y)])
-                            for idx in 1 ..< steps {
-                                try? await Task.sleep(for: .milliseconds(stepMs))
-                                let t = Double(idx) / Double(steps)
-                                let nx = from.x + (to.x - from.x) * t
-                                let ny = from.y + (to.y - from.y) * t
-                                _ = try await client.call("input.touch", params: ["phase": .string("move"), "x": .number(nx), "y": .number(ny)])
-                            }
-                            try? await Task.sleep(for: .milliseconds(stepMs))
-                            _ = try await client.call("input.touch", params: ["phase": .string("up"), "x": .number(to.x), "y": .number(to.y)])
+                            let reply = try await client.call(method, params: jsonParams)
+                            let resultData = includeResult ? (try? JSONEncoder().encode(reply)) : nil
+                            return WallActionOutcome(path: path, ok: true, resultJSON: resultData)
                         } else {
-                            _ = try await VPhoneLaunchpadGuestSocket.send(
-                                ["t": "rpc", "method": "input.touch", "params": ["phase": "down", "x": from.x, "y": from.y], "screen": false],
+                            let dict = (try? JSONSerialization.jsonObject(with: encodedParams) as? [String: Any]) ?? [:]
+                            let reply = try await VPhoneLaunchpadGuestSocket.send(
+                                ["t": "rpc", "method": method, "params": dict, "screen": false],
                                 in: path.url,
-                                timeout: 15,
+                                timeout: 30,
                             )
-                            for idx in 1 ..< steps {
-                                try? await Task.sleep(for: .milliseconds(stepMs))
-                                let t = Double(idx) / Double(steps)
-                                let nx = from.x + (to.x - from.x) * t
-                                let ny = from.y + (to.y - from.y) * t
-                                _ = try await VPhoneLaunchpadGuestSocket.send(
-                                    ["t": "rpc", "method": "input.touch", "params": ["phase": "move", "x": nx, "y": ny], "screen": false],
-                                    in: path.url,
-                                    timeout: 15,
-                                )
-                            }
-                            try? await Task.sleep(for: .milliseconds(stepMs))
-                            _ = try await VPhoneLaunchpadGuestSocket.send(
-                                ["t": "rpc", "method": "input.touch", "params": ["phase": "up", "x": to.x, "y": to.y], "screen": false],
-                                in: path.url,
-                                timeout: 15,
-                            )
+                            let resultObj = (reply as? [String: Any])?["result"] ?? reply
+                            let resultData = includeResult
+                                ? (try? JSONSerialization.data(withJSONObject: resultObj, options: .fragmentsAllowed))
+                                : nil
+                            return WallActionOutcome(path: path, ok: true, resultJSON: resultData)
                         }
-                        return WallActionOutcome(path: path, ok: true)
                     } catch {
                         return WallActionOutcome(path: path, ok: false, error: VPhoneLaunchpadError.message(for: error))
                     }
@@ -403,7 +574,44 @@ extension VPhoneLaunchpadControlCommands {
                 outcomes.append(item)
             }
         }
-        return orderedEnvelope(command: "wall.swipe", outcomes: outcomes, order: targets)
+        return outcomes
+    }
+
+    private nonisolated static func parseTapCoordinates(
+        _ request: VPhoneLaunchpadControlRequest,
+        usage: String,
+    ) throws -> VPhoneWallNormalizedPoint {
+        guard let xStr = request.option("x"), let yStr = request.option("y"),
+              let x = Double(xStr), let y = Double(yStr),
+              (0.0 ... 1.0).contains(x), (0.0 ... 1.0).contains(y)
+        else {
+            throw VPhoneLaunchpadError("\(usage) requires --x and --y in 0..1 (normalized coordinates).")
+        }
+        return VPhoneWallNormalizedPoint(x: x, y: y)
+    }
+
+    private nonisolated static func parseOptionalJitter(_ request: VPhoneLaunchpadControlRequest) throws -> Double? {
+        guard let raw = request.option("jitter") else { return nil }
+        guard let val = Double(raw), val.isFinite, (0.0 ... 2.0).contains(val) else {
+            throw VPhoneLaunchpadError("--jitter must be a number between 0 and 2.")
+        }
+        return val
+    }
+
+    private nonisolated static func parseOptionalStaggerMs(_ request: VPhoneLaunchpadControlRequest) throws -> Int {
+        guard let raw = request.option("stagger-ms") else { return 0 }
+        guard let val = Int(raw), (0 ... 10_000).contains(val) else {
+            throw VPhoneLaunchpadError("--stagger-ms must be an integer between 0 and 10000.")
+        }
+        return val
+    }
+
+    private nonisolated static func inferEdge(from point: VPhoneWallNormalizedPoint) -> Int {
+        if point.y >= 0.92 { return 2 }
+        if point.y <= 0.08 { return 1 }
+        if point.x <= 0.06 { return 8 }
+        if point.x >= 0.94 { return 4 }
+        return 0
     }
 
     func wallKey(_ request: VPhoneLaunchpadControlRequest) async throws -> Any {
