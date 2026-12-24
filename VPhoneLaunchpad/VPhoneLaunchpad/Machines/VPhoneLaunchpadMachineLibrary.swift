@@ -567,6 +567,95 @@ final class VPhoneLaunchpadMachineLibrary {
         }
     }
 
+    /// Starts a machine in Device Wall mode (`--headless --api-listen 127.0.0.1:0`)
+    /// with a per-launch `VPHONE_API_TOKEN` passed only via environment.
+    /// Invokes `onAPIPort` on the main actor once `vphone-hv` prints its bound URL.
+    @discardableResult
+    func startForWall(
+        _ machine: Path,
+        token: String,
+        onAPIPort: @escaping @MainActor (URL, pid_t) -> Void,
+        onExit: @escaping @MainActor (Int32) -> Void,
+    ) async -> Result<pid_t, VPhoneLaunchpadError> {
+        guard let version = bundleVersion(for: machine) else {
+            return .failure(VPhoneLaunchpadError(String(localized: "No Core Bundle version is installed. Install one in Core Bundle.")))
+        }
+        let isChecking = !bundles.isChecked(version)
+        if isChecking {
+            activities[machine] = String(localized: "Checking Core Bundle…")
+        }
+        do {
+            try await bundles.prepare(version)
+            if isChecking {
+                activities[machine] = nil
+            }
+        } catch {
+            if isChecking {
+                activities[machine] = nil
+            }
+            return .failure(VPhoneLaunchpadError(
+                String(localized: "Unable to Start \(machine.name)"),
+                detail: VPhoneLaunchpadError.message(for: error),
+            ))
+        }
+        guard let commandLine = bundles.commandLine(version: version) else {
+            return .failure(VPhoneLaunchpadError(String(localized: "Unable to Start \(machine.name)")))
+        }
+        guard !VPhoneLaunchpadMachine.customFirmwareIncomplete(at: machine) else {
+            return .failure(VPhoneLaunchpadError(
+                String(localized: "Unable to Start \(machine.name)"),
+                detail: String(localized: "Custom firmware installation on this machine did not complete, so it cannot boot. Choose Install Custom Firmware from the machine's menu, then start it again."),
+            ))
+        }
+
+        let arguments = ["vm", "launch", machine.name] + machine.libraryArguments + [
+            "--headless",
+            "--api-listen", "127.0.0.1:0",
+        ]
+        panicked.remove(machine)
+        do {
+            let pidBox = VPhoneWallPIDBox()
+            let child = try commandLine.start(
+                arguments,
+                logFile: Self.consoleLog(machine),
+                environment: ["VPHONE_API_TOKEN": token],
+            ) { [weak self] line in
+                if VPhoneLaunchpadCreationPipeline.isPanic(line) {
+                    Task { @MainActor in self?.panicked.insert(machine) }
+                }
+                if let url = Self.parseAPIListenURL(in: line) {
+                    let pid = pidBox.pid
+                    Task { @MainActor in onAPIPort(url, pid) }
+                }
+            }
+            let pid = child.processIdentifier
+            pidBox.pid = pid
+            launched[machine] = child
+            startedAt[machine] = Date()
+            Task {
+                let status = await child.wait()
+                if launched[machine] === child {
+                    launched[machine] = nil
+                    startedAt[machine] = nil
+                    appendConsoleLog(machine, "vm launch exited with status \(status)")
+                }
+                onExit(status)
+                if status != 0 {
+                    bundles.invalidateCheck(version)
+                    await bundles.check(version)
+                }
+                await refresh()
+            }
+            return .success(pid)
+        } catch {
+            return .failure(VPhoneLaunchpadError(String(localized: "Unable to Start \(machine.name)"), detail: error.localizedDescription))
+        }
+    }
+
+    nonisolated static func parseAPIListenURL(in line: String) -> URL? {
+        VPhoneWallEndpoint.parseAPIListenURL(in: line)
+    }
+
     /// False, with `actionError` set, while a process that does not run the
     /// machine has its disk open. `cfw install` and the updates refuse such a
     /// disk, but say so only in the console log; this names the holder here.

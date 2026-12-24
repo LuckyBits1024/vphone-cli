@@ -110,6 +110,8 @@ void     vphone_pg_set_ui_visible(vphone_pg_bridge_t *pg, bool visible);
 void     vphone_pg_present_existing_frame(vphone_pg_bridge_t *pg);
 CGImageRef vphone_pg_copy_cgimage(vphone_pg_bridge_t *pg);
 IOSurfaceRef vphone_pg_copy_iosurface(vphone_pg_bridge_t *pg);
+bool     vphone_pg_wall_shm_attach(vphone_pg_bridge_t *pg, int *out_fd, size_t *out_size, uint32_t *out_gen);
+void     vphone_pg_wall_shm_detach(vphone_pg_bridge_t *pg);
 vphone_pg_bridge_t *vphone_pg_retain(vphone_pg_bridge_t *pg);
 void vphone_pg_release(vphone_pg_bridge_t *pg);
 void     vphone_pg_get_display_size(const vphone_pg_bridge_t *pg, uint32_t *out_w, uint32_t *out_h);

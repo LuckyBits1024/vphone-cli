@@ -39,7 +39,7 @@ MAIN_OBJ   := $(OUT)/vphone_hv_standalone_main.o
 HDRS       := vphone_hv.h vphone_hv_main_internal.h vphone_hv_mmio_internal.h vphone_hv_periph.h vphone_hv_snap.h \
               vphone_hv_xlat.h vphone_hv_qos.h \
               vphone_hv_pci_internal.h vphone_hv_pci_fs_internal.h vphone_hv_sep_internal.h \
-              vphone_hv_gpu_internal.h vphone_hv_ui.h \
+              vphone_hv_gpu_internal.h vphone_hv_wall_shm.h vphone_hv_ui.h \
               vphone_hv_avp_accel.h vphone_hv_avp_accel_internal.h \
               vphone_hv_gdb.h vphone_hv_usb.h vphone_hv_usb_internal.h vphone_hv_usb_ip.h vphone_hv_embed.h \
               vphone_hv_unix.h \

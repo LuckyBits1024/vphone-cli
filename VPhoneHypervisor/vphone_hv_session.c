@@ -516,6 +516,25 @@ IOSurfaceRef vphone_hv_session_copy_iosurface(vphone_hv_session_t *s) {
     return surf;
 }
 
+bool vphone_hv_session_wall_shm_attach(vphone_hv_session_t *s, int *out_fd, size_t *out_size, uint32_t *out_gen) {
+    pthread_mutex_lock(&g_pg_lock);
+    vphone_pg_bridge_t *pg = (s && vphone_hv_g_pg) ? vphone_pg_retain(vphone_hv_g_pg) : NULL;
+    pthread_mutex_unlock(&g_pg_lock);
+    if (!pg) return false;
+    bool ok = vphone_pg_wall_shm_attach(pg, out_fd, out_size, out_gen);
+    vphone_pg_release(pg);
+    return ok;
+}
+
+void vphone_hv_session_wall_shm_detach(vphone_hv_session_t *s) {
+    pthread_mutex_lock(&g_pg_lock);
+    vphone_pg_bridge_t *pg = (s && vphone_hv_g_pg) ? vphone_pg_retain(vphone_hv_g_pg) : NULL;
+    pthread_mutex_unlock(&g_pg_lock);
+    if (!pg) return;
+    vphone_pg_wall_shm_detach(pg);
+    vphone_pg_release(pg);
+}
+
 void vphone_hv_session_get_display_size(vphone_hv_session_t *s, uint32_t *out_w, uint32_t *out_h) {
     pthread_mutex_lock(&g_pg_lock);
     if (s && vphone_hv_g_pg) {

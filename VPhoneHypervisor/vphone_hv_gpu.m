@@ -1,4 +1,5 @@
 #include "vphone_hv_snap.h"
+#include "vphone_hv_wall_shm.h"
 #import "vphone_hv.h"
 #import "vphone_hv_gpu_internal.h"
 
@@ -55,6 +56,7 @@ typedef struct { uint64_t physicalAddress, physicalLength; void *virtualAddress;
         pthread_mutex_init(&_frameLock, NULL);
         pthread_mutex_init(&_irqLock, NULL);
         atomic_init(&_uiVisible, true);
+        _wallShmFD = -1;
     }
     return self;
 }
@@ -68,6 +70,7 @@ typedef struct { uint64_t physicalAddress, physicalLength; void *virtualAddress;
 }
 
 - (void)dealloc {
+    [self releaseWallShmLocked:true];
     [self releaseExportPoolLocked];
     pthread_mutex_destroy(&_frameLock);
     pthread_mutex_destroy(&_irqLock);
@@ -103,6 +106,10 @@ typedef struct { uint64_t physicalAddress, physicalLength; void *virtualAddress;
                                                       texture:_frameTex
                                                        region:MTLRegionMake2D(0, 0, w, h)]) {
         return false;
+    }
+
+    if (_wallShmSubscribers > 0) {
+        [self encodeWallShmBlitLocked:cb];
     }
 
     CAMetalLayer *layer = _metalLayer;
@@ -370,7 +377,13 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
             void (^notify)(uint32_t, uint32_t) = nil;
             pthread_mutex_lock(&s->_frameLock);
             if (px.x > 0 && px.y > 0) {
-                if (s->_width != px.x || s->_height != px.y) s->_frameDirty = true;
+                if (s->_width != px.x || s->_height != px.y) {
+                    s->_frameDirty = true;
+                    if (s->_wallShmBase && (s->_wallShmWidth != px.x || s->_wallShmHeight != px.y)) {
+                        vphone_wall_shm_header_t *hdr = (vphone_wall_shm_header_t *)s->_wallShmBase;
+                        atomic_fetch_or_explicit(&hdr->state_flags, VPHONE_WALL_SHM_FLAG_RESIZE, memory_order_release);
+                    }
+                }
                 s->_width = px.x;
                 s->_height = px.y;
                 notify = s->_modeChangeBlock;
@@ -386,7 +399,8 @@ static vphone_pg_bridge_t *vphone_pg_create_internal(
                 VPhonePGBridgeObj *s = pg_live(weakObj);
                 if (!s) return;
                 pthread_mutex_lock(&s->_frameLock);
-                if (s->_metalLayer && atomic_load_explicit(&s->_uiVisible, memory_order_acquire)) {
+                if ((s->_metalLayer && atomic_load_explicit(&s->_uiVisible, memory_order_acquire)) ||
+                    s->_wallShmSubscribers > 0) {
                     if ([s renderCurrentFrameLocked]) s->_frameDirty = false;
                     else s->_frameDirty = true;
                 } else {
@@ -439,6 +453,7 @@ void vphone_pg_destroy(vphone_pg_bridge_t *pg) {
         obj->_pgDisplay = nil;
         obj->_frameTex = nil;
         obj->_lastCmdBuf = nil;
+        [obj releaseWallShmLocked:true];
         [obj releaseExportPoolLocked];
         obj->_metalLayer = nil;
         obj->_modeChangeBlock = nil;

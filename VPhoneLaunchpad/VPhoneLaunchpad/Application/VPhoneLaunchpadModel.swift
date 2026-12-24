@@ -40,6 +40,9 @@ final class VPhoneLaunchpadModel {
     let leases: VPhoneLaunchpadLeases
     /// Machines connected to this Mac over USB, and the client for it.
     let usb: VPhoneLaunchpadUSBConnections
+    /// Multi-machine Device Wall session store, frame pacer, resource guard,
+    /// boot queue, group sync, and batch coordinator.
+    let wall: VPhoneWallSessionStore
     /// IPSWs dropped on the window or opened with Launchpad, copied into the cache.
     let ipswImport = VPhoneLaunchpadIPSWImport()
 
@@ -62,6 +65,7 @@ final class VPhoneLaunchpadModel {
             log: { VPhoneLaunchpadMachineLibrary.consoleLog($0, suffix: "-usb") },
             report: { [machines] in machines.actionError = $0 },
         ))
+        wall = VPhoneWallSessionStore(library: machines)
         bundles.activeMachines = { [machines] version in machines.activeMachineNames(boundTo: version) }
     }
 
@@ -145,6 +149,7 @@ final class VPhoneLaunchpadModel {
         }
         await listed
         usb.startMonitoring()
+        wall.startMonitoring()
         // An unfinished install reopens its own sheet instead.
         if panel == nil {
             if bundles.progress == nil || bundles.progress?.isFinished == true {

@@ -530,6 +530,22 @@ final class VPhoneHypervisorBackend: @unchecked Sendable {
         return vphone_hv_session_copy_cgimage(session)?.takeRetainedValue()
     }
 
+    func attachWallSharedFrame() -> (fd: Int32, size: Int, generation: UInt32)? {
+        guard let session = activeSession else { return nil }
+        var fd: Int32 = -1
+        var size = 0
+        var gen: UInt32 = 0
+        guard vphone_hv_session_wall_shm_attach(session, &fd, &size, &gen), fd >= 0, size > 0 else {
+            return nil
+        }
+        return (fd, size, gen)
+    }
+
+    func detachWallSharedFrame() {
+        guard let session = activeSession else { return }
+        vphone_hv_session_wall_shm_detach(session)
+    }
+
     var displaySize: (Int, Int) {
         guard let session = activeSession else { return (0, 0) }
         var w: UInt32 = 0

@@ -44,6 +44,24 @@ final class VPhoneLaunchpadMainWindowController: NSWindowController {
             name: NSApplication.didBecomeActiveNotification,
             object: nil,
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowDidMiniaturize),
+            name: NSWindow.didMiniaturizeNotification,
+            object: window,
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowDidDeminiaturize),
+            name: NSWindow.didDeminiaturizeNotification,
+            object: window,
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowDidResignKey),
+            name: NSWindow.didResignKeyNotification,
+            object: window,
+        )
     }
 
     @available(*, unavailable)
@@ -72,6 +90,18 @@ final class VPhoneLaunchpadMainWindowController: NSWindowController {
 
     @objc private func applicationDidBecomeActive() {
         model.host.refreshDeveloperTools()
+    }
+
+    @objc private func windowDidMiniaturize() {
+        model.wall.pacer.isMainWindowMiniaturized = true
+    }
+
+    @objc private func windowDidDeminiaturize() {
+        model.wall.pacer.isMainWindowMiniaturized = false
+    }
+
+    @objc private func windowDidResignKey() {
+        model.wall.inputRouter.endActiveTouchIfNeeded()
     }
 
     // MARK: - Sheets and alerts

@@ -66,6 +66,7 @@ final class VPhoneLaunchpadMachinesController: VPhoneViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         installContent()
+        observe { $0.updateMode() }
         observe { $0.updateList() }
         observe { $0.updateInspector() }
         observe { $0.updatePanelItems() }
@@ -86,6 +87,9 @@ final class VPhoneLaunchpadMachinesController: VPhoneViewController {
 
     // MARK: - Content
 
+    private let modeSwitcher = VPhoneSwitcherView()
+    private let listSplitContainer = NSView()
+    private lazy var wallController = VPhoneWallController(model: model)
     private let list = VPhoneSwitcherView()
     private let inspector = VPhoneSwitcherView()
 
@@ -104,18 +108,36 @@ final class VPhoneLaunchpadMachinesController: VPhoneViewController {
         let divider = VPhoneDivider(vertical: true)
         for part in [list, divider, inspector] {
             part.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(part)
-            part.topAnchor.constraint(equalTo: content.topAnchor).isActive = true
-            part.bottomAnchor.constraint(equalTo: content.bottomAnchor).isActive = true
+            listSplitContainer.addSubview(part)
+            part.topAnchor.constraint(equalTo: listSplitContainer.topAnchor).isActive = true
+            part.bottomAnchor.constraint(equalTo: listSplitContainer.bottomAnchor).isActive = true
         }
         NSLayoutConstraint.activate([
-            list.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            list.leadingAnchor.constraint(equalTo: listSplitContainer.leadingAnchor),
             divider.leadingAnchor.constraint(equalTo: list.trailingAnchor),
             inspector.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
-            inspector.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            inspector.trailingAnchor.constraint(equalTo: listSplitContainer.trailingAnchor),
             inspector.widthAnchor.constraint(equalToConstant: 360),
         ])
+        addChild(wallController)
+        content.embed(modeSwitcher)
         view.embed(content)
+    }
+
+    private func updateMode() {
+        let mode = model.wall.viewMode
+        let segment = mode == .wall ? 1 : 0
+        if modeControl.selectedSegment != segment {
+            modeControl.selectedSegment = segment
+        }
+        switch mode {
+        case .list:
+            modeSwitcher.show(listSplitContainer)
+        case .wall:
+            modeSwitcher.show(wallController.view)
+        }
+        runItem.isHidden = (mode == .wall)
+        actionsItem.isHidden = (mode == .wall)
     }
 
     // MARK: - List
@@ -224,10 +246,40 @@ final class VPhoneLaunchpadMachinesController: VPhoneViewController {
     private(set) lazy var toolbar = VPhoneToolbar(identifier: "vphone-launchpad-machines", [
         newMachineItem, hostSetupItem,
         .space(),
+        modeItem,
+        .space(),
         coreBundleItem, firmwareItem,
         .flexibleSpace(),
         runItem, actionsItem,
     ])
+
+    private lazy var modeControl: NSSegmentedControl = {
+        let control = NSSegmentedControl(
+            images: [
+                NSImage.symbol("list.bullet", label: String(localized: "List")),
+                NSImage.symbol("rectangle.grid.2x2", label: String(localized: "Device Wall")),
+            ],
+            trackingMode: .selectOne,
+            target: self,
+            action: #selector(modeSegmentChanged),
+        )
+        control.segmentStyle = .automatic
+        control.setToolTip(String(localized: "Machine List"), forSegment: 0)
+        control.setToolTip(String(localized: "Device Wall"), forSegment: 1)
+        control.selectedSegment = model.wall.viewMode == .wall ? 1 : 0
+        return control
+    }()
+
+    private lazy var modeItem = VPhoneToolbarItem.view(
+        "viewMode",
+        String(localized: "View Mode"),
+        modeControl,
+        help: String(localized: "Switch between Machine List and Device Wall"),
+    )
+
+    @objc private func modeSegmentChanged() {
+        model.wall.viewMode = modeControl.selectedSegment == 1 ? .wall : .list
+    }
 
     private lazy var newMachineItem = VPhoneToolbarItem.button(
         "newMachine",

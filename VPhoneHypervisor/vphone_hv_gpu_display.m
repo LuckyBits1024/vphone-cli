@@ -1,13 +1,19 @@
 #import "vphone_hv.h"
 #import "vphone_hv_gpu_internal.h"
+#include "vphone_hv_wall_shm.h"
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+#include <fcntl.h>
 #import <stdatomic.h>
 #import <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 uint64_t vphone_pg_frame_count(const vphone_pg_bridge_t *pg) {
     VPhonePGBridgeObj *obj = pg_obj(pg);
@@ -283,6 +289,220 @@ void vphone_pg_apply_ui_state(vphone_pg_bridge_t *pg, void *metal_layer,
         obj->_modeChangeBlock = cb;
         atomic_store_explicit(&obj->_uiVisible, ui_visible, memory_order_release);
         obj->_frameDirty = true;
+        pthread_mutex_unlock(&obj->_frameLock);
+    }
+}
+
+/* ---- Cross-Process UMA Zero-Copy Shared Framebuffer ---- */
+
+@implementation VPhonePGBridgeObj (WallSharedFrame)
+
+- (void)releaseWallShmLocked:(bool)markClosed {
+    if (_lastWallShmCmdBuf) {
+        id<MTLCommandBuffer> pending = _lastWallShmCmdBuf;
+        _lastWallShmCmdBuf = nil;
+        if (pending.status != MTLCommandBufferStatusCompleted &&
+            pending.status != MTLCommandBufferStatusError) {
+            [pending waitUntilCompleted];
+        }
+    }
+    if (markClosed && _wallShmBase) {
+        vphone_wall_shm_header_t *hdr = (vphone_wall_shm_header_t *)_wallShmBase;
+        atomic_fetch_or_explicit(&hdr->state_flags, VPHONE_WALL_SHM_FLAG_CLOSED, memory_order_release);
+    }
+    for (int i = 0; i < (int)VPHONE_WALL_SHM_SLOTS; i++) {
+        _wallShmTex[i] = nil;
+    }
+    _wallShmBuf = nil;
+    if (_wallShmBase && _wallShmSize > 0U) {
+        munmap(_wallShmBase, _wallShmSize);
+    }
+    _wallShmBase = NULL;
+    _wallShmSize = 0U;
+    if (_wallShmFD >= 0) {
+        close(_wallShmFD);
+        _wallShmFD = -1;
+    }
+    _wallShmWidth = 0U;
+    _wallShmHeight = 0U;
+}
+
+- (bool)ensureWallShmLocked {
+    if (!_mtlDevice) return false;
+    uint32_t w = _width ? _width : 1179U;
+    uint32_t h = _height ? _height : 2556U;
+    if (_wallShmBase && _wallShmFD >= 0 && _wallShmWidth == w && _wallShmHeight == h) {
+        return true;
+    }
+    if (_wallShmBase) {
+        vphone_wall_shm_header_t *oldHdr = (vphone_wall_shm_header_t *)_wallShmBase;
+        atomic_fetch_or_explicit(&oldHdr->state_flags, VPHONE_WALL_SHM_FLAG_RESIZE, memory_order_release);
+    }
+    [self releaseWallShmLocked:false];
+
+    size_t bpr = ((size_t)w * 4U + (VPHONE_WALL_SHM_ROW_ALIGN - 1U)) & ~(size_t)(VPHONE_WALL_SHM_ROW_ALIGN - 1U);
+    size_t slotRaw = bpr * (size_t)h;
+    size_t slotAligned = (slotRaw + (VPHONE_WALL_SHM_PAGE_ALIGN - 1U)) & ~(size_t)(VPHONE_WALL_SHM_PAGE_ALIGN - 1U);
+    size_t totalSize = (size_t)VPHONE_WALL_SHM_PAGE_ALIGN + slotAligned * (size_t)VPHONE_WALL_SHM_SLOTS;
+
+    NSString *tmpl = [NSTemporaryDirectory() stringByAppendingPathComponent:@"vphone-wall-fb-XXXXXX"];
+    char pathBuf[PATH_MAX];
+    if (![tmpl getFileSystemRepresentation:pathBuf maxLength:sizeof(pathBuf)]) {
+        return false;
+    }
+    int fd = mkstemp(pathBuf);
+    if (fd < 0) return false;
+    (void)fchmod(fd, 0600);
+    (void)unlink(pathBuf);
+    if (ftruncate(fd, (off_t)totalSize) != 0) {
+        close(fd);
+        return false;
+    }
+    void *base = mmap(NULL, totalSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (base == MAP_FAILED) {
+        close(fd);
+        return false;
+    }
+    memset(base, 0, VPHONE_WALL_SHM_HEADER_BYTES);
+
+    id<MTLBuffer> buf = [_mtlDevice newBufferWithBytesNoCopy:base
+                                                      length:totalSize
+                                                     options:MTLResourceStorageModeShared
+                                                 deallocator:nil];
+    if (!buf) {
+        munmap(base, totalSize);
+        close(fd);
+        return false;
+    }
+
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                  width:w height:h mipmapped:NO];
+    td.storageMode = MTLStorageModeShared;
+    td.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+
+    id<MTLTexture> slots[VPHONE_WALL_SHM_SLOTS];
+    for (uint32_t i = 0; i < VPHONE_WALL_SHM_SLOTS; i++) {
+        size_t off = (size_t)VPHONE_WALL_SHM_PAGE_ALIGN + (size_t)i * slotAligned;
+        slots[i] = [buf newTextureWithDescriptor:td offset:off bytesPerRow:bpr];
+        if (!slots[i]) {
+            munmap(base, totalSize);
+            close(fd);
+            return false;
+        }
+    }
+
+    _wallShmGen += 1U;
+    vphone_wall_shm_header_t *hdr = (vphone_wall_shm_header_t *)base;
+    hdr->magic = VPHONE_WALL_SHM_MAGIC;
+    hdr->version = VPHONE_WALL_SHM_VERSION;
+    atomic_init(&hdr->generation, _wallShmGen);
+    atomic_init(&hdr->state_flags, VPHONE_WALL_SHM_FLAG_ACTIVE);
+    atomic_init(&hdr->frame_seq, 0ULL);
+    atomic_init(&hdr->front_idx, 0U);
+    hdr->width = w;
+    hdr->height = h;
+    hdr->bytes_per_row = (uint32_t)bpr;
+    hdr->pixel_format = VPHONE_WALL_SHM_FMT_BGRA8;
+    atomic_init(&hdr->orientation_deg, 0U);
+    hdr->reserved = 0U;
+    for (uint32_t i = 0; i < VPHONE_WALL_SHM_SLOTS; i++) {
+        hdr->slot_offsets[i] = (uint64_t)VPHONE_WALL_SHM_PAGE_ALIGN + (uint64_t)i * (uint64_t)slotAligned;
+    }
+    hdr->slot_bytes = (uint64_t)slotAligned;
+
+    _wallShmFD = fd;
+    _wallShmBase = base;
+    _wallShmSize = totalSize;
+    _wallShmBuf = buf;
+    for (uint32_t i = 0; i < VPHONE_WALL_SHM_SLOTS; i++) {
+        _wallShmTex[i] = slots[i];
+    }
+    _wallShmWidth = w;
+    _wallShmHeight = h;
+    return true;
+}
+
+- (void)encodeWallShmBlitLocked:(id<MTLCommandBuffer>)cb {
+    if (!cb || !_frameTex || !_wallShmBase || _wallShmWidth != _texWidth || _wallShmHeight != _texHeight) {
+        return;
+    }
+    vphone_wall_shm_header_t *hdr = (vphone_wall_shm_header_t *)_wallShmBase;
+    uint32_t cur = atomic_load_explicit(&hdr->front_idx, memory_order_relaxed);
+    uint32_t nextIdx = (cur + 1U) % VPHONE_WALL_SHM_SLOTS;
+    id<MTLTexture> dst = _wallShmTex[nextIdx];
+    if (!dst) return;
+
+    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+    if (!blit) return;
+    [blit copyFromTexture:_frameTex
+              sourceSlice:0
+              sourceLevel:0
+             sourceOrigin:MTLOriginMake(0, 0, 0)
+               sourceSize:MTLSizeMake(_texWidth, _texHeight, 1)
+                toTexture:dst
+         destinationSlice:0
+         destinationLevel:0
+        destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [blit endEncoding];
+
+    /* Lock-free completion handler: releaseWallShmLocked always waits on
+     * _lastWallShmCmdBuf before unmapping _wallShmBase, so hdr stays valid
+     * without ever taking _frameLock on Metal's completion queue. */
+    vphone_wall_shm_header_t *liveHdr = hdr;
+    _lastWallShmCmdBuf = cb;
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+        if (completed.status != MTLCommandBufferStatusCompleted) return;
+        atomic_store_explicit(&liveHdr->front_idx, nextIdx, memory_order_relaxed);
+        atomic_fetch_add_explicit(&liveHdr->frame_seq, 1ULL, memory_order_release);
+    }];
+}
+
+@end
+
+bool vphone_pg_wall_shm_attach(vphone_pg_bridge_t *pg, int *out_fd, size_t *out_size, uint32_t *out_gen) {
+    if (out_fd) *out_fd = -1;
+    if (out_size) *out_size = 0U;
+    if (out_gen) *out_gen = 0U;
+    VPhonePGBridgeObj *obj = pg_obj(pg);
+    if (!obj || atomic_load_explicit(&obj->_destroyed, memory_order_acquire) || !obj->_pgDisplay) return false;
+
+    @autoreleasepool {
+        pthread_mutex_lock(&obj->_frameLock);
+        bool ok = [obj ensureWallShmLocked];
+        int dupFD = -1;
+        size_t sz = 0U;
+        uint32_t gen = 0U;
+        if (ok) {
+            dupFD = dup(obj->_wallShmFD);
+            if (dupFD >= 0) {
+                obj->_wallShmSubscribers += 1;
+                sz = obj->_wallShmSize;
+                gen = obj->_wallShmGen;
+                /* Publish one initial frame immediately so newly attached tiles render at once. */
+                if ([obj renderCurrentFrameLocked]) {
+                    obj->_frameDirty = false;
+                }
+            } else {
+                ok = false;
+            }
+        }
+        pthread_mutex_unlock(&obj->_frameLock);
+        if (!ok) return false;
+        if (out_fd) *out_fd = dupFD; else close(dupFD);
+        if (out_size) *out_size = sz;
+        if (out_gen) *out_gen = gen;
+        return true;
+    }
+}
+
+void vphone_pg_wall_shm_detach(vphone_pg_bridge_t *pg) {
+    VPhonePGBridgeObj *obj = pg_obj(pg);
+    if (!obj || atomic_load_explicit(&obj->_destroyed, memory_order_acquire)) return;
+    @autoreleasepool {
+        pthread_mutex_lock(&obj->_frameLock);
+        if (obj->_wallShmSubscribers > 0) {
+            obj->_wallShmSubscribers -= 1;
+        }
         pthread_mutex_unlock(&obj->_frameLock);
     }
 }

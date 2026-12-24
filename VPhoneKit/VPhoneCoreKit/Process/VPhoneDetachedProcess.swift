@@ -35,6 +35,7 @@ public enum VPhoneDetachedProcess {
         launchLock: VPhoneMachineLaunchLock? = nil,
         standardInput: Int32? = nil,
         suspended: Bool = false,
+        environment extraEnvironment: [String: String] = [:],
     ) throws -> pid_t {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
@@ -85,9 +86,22 @@ public enum VPhoneDetachedProcess {
 
         let argv = ([executable.path] + arguments).map { strdup($0) } + [nil]
         defer { argv.forEach { free($0) } }
+        var envStorage: [UnsafeMutablePointer<CChar>?] = []
+        if !extraEnvironment.isEmpty {
+            var merged = ProcessInfo.processInfo.environment
+            merged.merge(extraEnvironment) { _, given in given }
+            envStorage = merged.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        }
+        defer { envStorage.forEach { free($0) } }
         var pid: pid_t = 0
         let result = withExtendedLifetime(launchLock) {
-            posix_spawn(&pid, executable.path, &actions, &attributes, argv, environ)
+            if extraEnvironment.isEmpty {
+                posix_spawn(&pid, executable.path, &actions, &attributes, argv, environ)
+            } else {
+                envStorage.withUnsafeMutableBufferPointer { buf in
+                    posix_spawn(&pid, executable.path, &actions, &attributes, argv, buf.baseAddress)
+                }
+            }
         }
         guard result == 0 else {
             // posix_spawn does not say which of its steps failed, so name the

@@ -222,6 +222,7 @@ struct VPhoneLaunchpadCommandLine {
     func start(
         _ arguments: [String],
         logFile: URL,
+        environment: [String: String] = [:],
         onLine: @escaping @Sendable (String) -> Void,
     ) throws -> VPhoneLaunchpadChildProcess {
         let entry = history.record(Self.display(arguments))
@@ -229,6 +230,7 @@ struct VPhoneLaunchpadCommandLine {
             executable: executable,
             arguments: arguments,
             logFile: logFile,
+            environment: environment,
             onLine: onLine,
         )
         let history = history

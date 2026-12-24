@@ -358,6 +358,16 @@ class VPhoneVirtualMachine: NSObject {
         hypervisorBackend.captureDisplayCGImage()
     }
 
+    /// Attaches a cross-process zero-copy UMA shared framebuffer subscriber.
+    /// Caller owns the returned file descriptor and must close it after sending.
+    func attachWallSharedFrame() -> (fd: Int32, size: Int, generation: UInt32)? {
+        hypervisorBackend.attachWallSharedFrame()
+    }
+
+    func detachWallSharedFrame() {
+        hypervisorBackend.detachWallSharedFrame()
+    }
+
     /// Monotonic count of frames presented by the guest display.
     var displayFrameCount: UInt64 {
         hypervisorBackend.frameCount

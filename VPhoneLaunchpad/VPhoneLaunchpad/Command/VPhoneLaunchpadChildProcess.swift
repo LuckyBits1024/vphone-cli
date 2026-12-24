@@ -73,6 +73,7 @@ final nonisolated class VPhoneLaunchpadChildProcess: @unchecked Sendable {
                 currentDirectory: currentDirectory,
                 logFile: logFile,
                 suspended: beforeRunning != nil,
+                environment: extra,
             )
             if let beforeRunning {
                 do {
@@ -215,6 +216,7 @@ final nonisolated class VPhoneLaunchpadChildProcess: @unchecked Sendable {
         currentDirectory: URL?,
         logFile: URL,
         suspended: Bool,
+        environment: [String: String],
     ) throws -> pid_t {
         try VPhoneDetachedProcess.spawn(
             executable: executable,
@@ -223,6 +225,7 @@ final nonisolated class VPhoneLaunchpadChildProcess: @unchecked Sendable {
             logFile: logFile,
             disclaim: true,
             suspended: suspended,
+            environment: environment,
         )
     }
 

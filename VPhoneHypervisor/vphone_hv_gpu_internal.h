@@ -17,6 +17,15 @@
     /* Export IOSurface pool (lazy, isolated from live _frameTex; stores only IOSurfaceRef so idle retainCount == 1) */
     IOSurfaceRef _exportSurfaces[3];
     uint32_t _exportWidth, _exportHeight;
+    /* Cross-process UMA zero-copy shared framebuffer for Device Wall subscribers */
+    int _wallShmFD;
+    void *_wallShmBase;
+    size_t _wallShmSize;
+    id<MTLBuffer> _wallShmBuf;
+    id<MTLTexture> _wallShmTex[3];
+    id<MTLCommandBuffer> _lastWallShmCmdBuf;
+    uint32_t _wallShmWidth, _wallShmHeight, _wallShmGen;
+    int _wallShmSubscribers;
     id<MTLCommandBuffer> _lastCmdBuf;
     id<PGDevice> _pgDevice;
     id<PGDisplay> _pgDisplay;
@@ -37,6 +46,12 @@
 - (bool)renderCurrentFrameLocked;
 - (void)presentExistingFrame;
 - (void)releaseExportPoolLocked;
+@end
+
+@interface VPhonePGBridgeObj (WallSharedFrame)
+- (void)releaseWallShmLocked:(bool)markClosed;
+- (bool)ensureWallShmLocked;
+- (void)encodeWallShmBlitLocked:(id<MTLCommandBuffer>)cb;
 @end
 
 /* framework: the path of ParavirtualizedGraphics.framework. False: no service there, as before. */

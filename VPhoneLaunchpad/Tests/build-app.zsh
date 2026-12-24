@@ -30,6 +30,12 @@ build_app() {
             -module-cache-path "$core/module-cache" -emit-module -emit-library -static -module-name VPhoneCoreKit \
             -emit-module-path "$core/VPhoneCoreKit.swiftmodule" -o "$core/libVPhoneCoreKit.a" $kit
     fi
+    local ext=("$repo"/VPhoneKit/VPhoneExternalAccessKit/**/*.swift)
+    if [[ ! -f "$core/libVPhoneExternalAccessKit.a" || -n "$(find $ext -newer "$core/libVPhoneExternalAccessKit.a")" ]]; then
+        xcrun --sdk macosx swiftc -swift-version 6 -parse-as-library -target arm64-apple-macos15.0 \
+            -module-cache-path "$core/module-cache" -emit-module -emit-library -static -module-name VPhoneExternalAccessKit \
+            -emit-module-path "$core/VPhoneExternalAccessKit.swiftmodule" -o "$core/libVPhoneExternalAccessKit.a" $ext
+    fi
 
     local file sources=() replaced=(VPhoneLaunchpadAppDelegate VPhoneLaunchpadTerminal $leftOut)
     for file in "$launchpad"/VPhoneLaunchpad/**/*.swift "$launchpad"/VPhoneLaunchpadShared/**/*.swift; do
@@ -47,7 +53,7 @@ build_app() {
         -enable-upcoming-feature InferIsolatedConformances -enable-upcoming-feature NonisolatedNonsendingByDefault \
         -target arm64-apple-macos15.0 -module-cache-path "$core/module-cache" -module-name VPhoneLaunchpad \
         -incremental -output-file-map "$out/files.json" -j 4 \
-        -I "$interfacekit" -I "$core" -L "$interfacekit" -L "$core" -lVPhoneInterfaceKit -lVPhoneCoreKit \
+        -I "$interfacekit" -I "$core" -L "$interfacekit" -L "$core" -lVPhoneInterfaceKit -lVPhoneCoreKit -lVPhoneExternalAccessKit \
         $sources -o "$app/MacOS/$name"
     xcrun xcstringstool compile "$launchpad/VPhoneLaunchpad/Localizable.xcstrings" -o "$app/Resources" >/dev/null
     local version="$(sed -n 's/^MARKETING_VERSION *= *//p' "$launchpad/Configuration/Version.xcconfig")"

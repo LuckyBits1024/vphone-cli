@@ -179,6 +179,12 @@ extension VPhoneHostAutomationServer {
             relayShell(fd, request: request, typedAhead: typedAhead, controller: controller)
             return
         }
+        // `{"t":"display.shm","action":"attach"}` passes a shared-memory FD
+        // over SCM_RIGHTS alongside its JSON reply.
+        if let action = displayShmAction(in: line) {
+            handleDisplayShm(fd, action: action, controller: controller)
+            return
+        }
         Task { @MainActor in
             if let controller {
                 controller.handleClientCommand(fd: fd, line: line)
@@ -272,6 +278,102 @@ extension VPhoneHostAutomationServer {
                 relay.attach(channel, typedAhead: typedAhead)
             } catch {
                 relay.refuse(String(describing: error))
+            }
+        }
+    }
+
+    // MARK: - Zero-Copy Shared Framebuffer (`display.shm`)
+
+    nonisolated static func displayShmAction(in line: String) -> String? {
+        guard let data = line.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["t"] as? String == "display.shm"
+        else { return nil }
+        return (json["action"] as? String) ?? "attach"
+    }
+
+    nonisolated static func handleDisplayShm(
+        _ fd: Int32,
+        action: String,
+        controller: VPhoneHostAutomationServer?,
+    ) {
+        Task { @MainActor in
+            guard let controller, !controller.isStopped, let vm = controller.virtualMachine else {
+                let response = makeReply(ok: false, error: "the VM is not running")
+                clientQueue.async {
+                    write(response, to: fd)
+                    close(fd)
+                }
+                return
+            }
+            switch action {
+            case "attach":
+                guard let attached = vm.attachWallSharedFrame() else {
+                    let response = makeReply(ok: false, error: "shared framebuffer unavailable")
+                    clientQueue.async {
+                        write(response, to: fd)
+                        close(fd)
+                    }
+                    return
+                }
+                let response = makeReply(ok: true, result: [
+                    "version": Int(VPhoneSharedFrameABI.version),
+                    "generation": Int(attached.generation),
+                    "size": attached.size,
+                ])
+                clientQueue.async {
+                    write(response, passingFD: attached.fd, to: fd)
+                    close(attached.fd)
+                    close(fd)
+                }
+            case "detach":
+                vm.detachWallSharedFrame()
+                let response = makeReply(ok: true, result: ["detached": true])
+                clientQueue.async {
+                    write(response, to: fd)
+                    close(fd)
+                }
+            default:
+                let response = makeReply(ok: false, error: "action must be attach or detach")
+                clientQueue.async {
+                    write(response, to: fd)
+                    close(fd)
+                }
+            }
+        }
+    }
+
+    /// Sends `data` on a Unix domain socket while passing `passedFD` via `SCM_RIGHTS`.
+    nonisolated static func write(_ data: Data, passingFD passedFD: Int32, to fd: Int32) {
+        guard !data.isEmpty else { return }
+        let hdrSize = MemoryLayout<cmsghdr>.stride
+        let payloadSize = MemoryLayout<Int32>.size
+        let totalCtrlLen = ((hdrSize + payloadSize) + 7) & ~7
+        var controlBuf = [UInt8](repeating: 0, count: max(64, totalCtrlLen))
+        var mutableData = Array(data)
+
+        _ = mutableData.withUnsafeMutableBytes { dataPtr in
+            controlBuf.withUnsafeMutableBytes { ctrlPtr in
+                var iov = iovec(iov_base: dataPtr.baseAddress, iov_len: dataPtr.count)
+                var msg = msghdr()
+                msg.msg_iov = withUnsafeMutablePointer(to: &iov) { $0 }
+                msg.msg_iovlen = 1
+                msg.msg_control = ctrlPtr.baseAddress
+                msg.msg_controllen = socklen_t(totalCtrlLen)
+
+                let cmsg = cmsghdr(
+                    cmsg_len: socklen_t(hdrSize + payloadSize),
+                    cmsg_level: SOL_SOCKET,
+                    cmsg_type: SCM_RIGHTS,
+                )
+                ctrlPtr.storeBytes(of: cmsg, as: cmsghdr.self)
+                ctrlPtr.storeBytes(of: passedFD, toByteOffset: hdrSize, as: Int32.self)
+
+                var sent: Int
+                repeat {
+                    sent = sendmsg(fd, &msg, 0)
+                } while sent < 0 && errno == EINTR
+                return sent
             }
         }
     }

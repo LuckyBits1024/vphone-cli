@@ -113,6 +113,13 @@ enum VPhoneLaunchpadMainMenu {
     private static func viewMenu(_ model: VPhoneLaunchpadModel) -> NSMenu {
         let menu = NSMenu(title: String(localized: "View"))
         menu.items = [
+            VPhoneMenuItem(String(localized: "Machine List"), key: "1") {
+                model.wall.viewMode = .list
+            },
+            VPhoneMenuItem(String(localized: "Device Wall"), key: "2") {
+                model.wall.viewMode = .wall
+            },
+            .separator(),
             // Now rather than on the next five-second tick: the machine list,
             // then the templates, which also measures disk use again.
             VPhoneMenuItem(String(localized: "Refresh"), key: "r") {

@@ -167,6 +167,10 @@ CGImageRef           vphone_hv_session_copy_cgimage(vphone_hv_session_t *s);
 /* Renders the current frame if dirty, GPU-blits it into an isolated 64-byte row-aligned BGRA IOSurface,
  * waits for GPU completion, and returns a +1 retained IOSurfaceRef (caller calls CFRelease), or NULL. */
 IOSurfaceRef         vphone_hv_session_copy_iosurface(vphone_hv_session_t *s);
+/* Attaches/detaches a cross-process zero-copy UMA shared framebuffer subscriber.
+ * On attach success, sets *out_fd to a duplicated fd owned by the caller. */
+bool                 vphone_hv_session_wall_shm_attach(vphone_hv_session_t *s, int *out_fd, size_t *out_size, uint32_t *out_gen);
+void                 vphone_hv_session_wall_shm_detach(vphone_hv_session_t *s);
 void                 vphone_hv_session_get_display_size(vphone_hv_session_t *s, uint32_t *out_w, uint32_t *out_h);
 uint64_t             vphone_hv_session_get_frame_count(vphone_hv_session_t *s);
 void                 vphone_hv_session_send_touch(vphone_hv_session_t *s, uint16_t abs_x, uint16_t abs_y, bool down);
