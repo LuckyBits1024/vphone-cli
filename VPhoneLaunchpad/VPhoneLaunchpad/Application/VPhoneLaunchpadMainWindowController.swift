@@ -15,7 +15,7 @@ final class VPhoneLaunchpadMainWindowController: NSWindowController {
     init(model: VPhoneLaunchpadModel) {
         self.model = model
         content = VPhoneLaunchpadMachinesController(model: model)
-        let size = NSSize(width: 900, height: 450)
+        let size = NSSize(width: 1080, height: 680)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -33,7 +33,7 @@ final class VPhoneLaunchpadMainWindowController: NSWindowController {
         shouldCascadeWindows = false
         window.contentViewController = content
         content.toolbar.install(in: window)
-        window.contentMinSize = NSSize(width: 640, height: 320)
+        window.contentMinSize = NSSize(width: 760, height: 480)
         window.setContentSize(size)
         placeWindow(window)
         installPresentations()

@@ -1,11 +1,14 @@
 import AppKit
 import VPhoneInterfaceKit
 
-/// Two-row Device Wall control strip:
-/// - Row 1: host memory gauge + guard settings, boot queue status, search, filter, card size slider
-/// - Row 2: group sync toggle, selection shortcuts, batch start/pause/resume/stop, batch IPA & snapshot revert
-final class VPhoneWallToolbarView: NSView {
+/// RicoRunner-aligned single-row top header bar for the right Device Wall canvas.
+/// Blank space is draggable as the window titlebar; batch controls live cleanly
+/// inside `⊞ 批量工具`, flanked by the phone-scale slider and appearance switch.
+final class VPhoneWallToolbarView: VPhoneWallDraggableView {
     struct Actions {
+        var onToggleSidebar: () -> Void
+        var onSwitchToList: () -> Void
+        var onOpenPanel: (VPhoneLaunchpadModel.Panel) -> Void
         var onToggleSync: (Bool) -> Void
         var onSelectRunning: () -> Void
         var onClearSelection: () -> Void
@@ -15,46 +18,41 @@ final class VPhoneWallToolbarView: NSView {
         var onBatchStop: () -> Void
         var onBatchInstallIPA: () -> Void
         var onBatchSnapshotRevert: () -> Void
-        var onCancelQueue: () -> Void
-        var onSearchChanged: (String) -> Void
-        var onFilterChanged: (VPhoneWallFilter) -> Void
+        var onOpenPolicyPopover: (NSView) -> Void
         var onCardWidthChanged: (CGFloat) -> Void
-        var onReservedMBChanged: (Int) -> Void
-        var onBootConcurrencyChanged: (Int) -> Void
+        var onOpenFirstFocus: () -> Void
+        var onToggleAppearance: () -> Void
     }
 
     private let actions: Actions
 
-    private let memoryBar = NSProgressIndicator()
-    private let memoryLabel = NSTextField(labelWithString: "")
-    private let settingsButton = VPhoneButton("", symbol: "slider.horizontal.3", look: .borderless, help: String(localized: "Wall Resource Settings"))
-    private let queueLabel = NSTextField(labelWithString: "")
-    private let cancelQueueButton = VPhoneButton(String(localized: "Cancel Queue"), look: .borderless)
-    private lazy var searchField = VPhoneSearchField(placeholder: String(localized: "Filter machines")) { [weak self] text in
-        self?.actions.onSearchChanged(text)
-    }
-    private let filterPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let sizeSlider = NSSlider(value: 240, minValue: 180, maxValue: 360, target: nil, action: nil)
+    private let trafficLightSpacer = NSView()
+    private let showSidebarButton = VPhoneButton("", symbol: "sidebar.left", look: .borderless, help: "显示侧边栏")
+    private let titleLabel = NSTextField(labelWithString: "运行器")
+    private let subtitleLabel = NSTextField(labelWithString: "0 台运行中")
 
-    private let syncToggle = VPhoneButton(String(localized: "Sync Control"), symbol: "dot.radiowaves.left.and.right")
-    private let selectRunningButton = VPhoneButton(String(localized: "Select Running"))
-    private let clearSelectionButton = VPhoneButton(String(localized: "Clear"))
-    private let startButton = VPhoneButton(String(localized: "Start"), symbol: "play.fill")
-    private let pauseAllButton = VPhoneButton(String(localized: "Pause All"), symbol: "pause.fill")
-    private let resumeAllButton = VPhoneButton(String(localized: "Resume All"), symbol: "play.circle")
-    private let stopButton = VPhoneButton(String(localized: "Stop"), symbol: "stop.fill")
-    private let installIPAButton = VPhoneButton(String(localized: "Install IPA…"), symbol: "square.and.arrow.down")
-    private let snapshotRevertButton = VPhoneButton(String(localized: "Revert Snapshots…"), symbol: "clock.arrow.circlepath")
+    private let syncBadgeButton = VPhoneButton("", look: .borderless, help: "点击关闭同步操控")
+    private let toolsButton = VPhoneButton("批量工具", symbol: "square.grid.2x2", look: .borderless, help: "群控同步、批量运维与组件设置")
+    private let attentionDot = AttentionDotView()
+    private let smallPhoneIcon = NSImageView()
+    private let sizeSlider = NSSlider(value: 260, minValue: 180, maxValue: 380, target: nil, action: nil)
+    private let largePhoneIcon = NSImageView()
+    private let listModeButton = VPhoneButton("", symbol: "list.bullet", look: .borderless, help: "切换到列表视图 (⌘1)")
+    private let focusButton = VPhoneButton("", symbol: "macwindow.on.rectangle", look: .borderless, help: "打开单机专注窗口")
+    private let appearanceButton = VPhoneButton("", symbol: "circle.lefthalf.filled", look: .borderless, help: "切换浅色 / 深色外观")
 
     private var isSyncOn = false
-    private var currentReservedMB = 6144
-    private var currentMaxConcurrent = 2
-    private var currentHostTotalMB = 16384
-    private var settingsPopover: NSPopover?
+    private var selectedCount = 0
+    private var runningCount = 0
+    private var pausedCount = 0
+    private var stoppedCount = 0
+    private var hostNeedsAttention = false
+    private var bundleNeedsAttention = false
 
     init(actions: Actions) {
         self.actions = actions
         super.init(frame: .zero)
+        clipsToBounds = true
         buildLayout()
     }
 
@@ -63,241 +61,210 @@ final class VPhoneWallToolbarView: NSView {
         nil
     }
 
+    override var isOpaque: Bool { true }
+
+    override func draw(_: NSRect) {
+        VPhoneWallPalette.headerBackground.setFill()
+        bounds.fill()
+    }
+
+    func setSidebarCollapsed(_ collapsed: Bool) {
+        trafficLightSpacer.isHidden = !collapsed
+        showSidebarButton.isHidden = !collapsed
+    }
+
     private func buildLayout() {
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        trafficLightSpacer.width(66)
+        trafficLightSpacer.isHidden = true
 
-        memoryBar.isIndeterminate = false
-        memoryBar.style = .bar
-        memoryBar.minValue = 0
-        memoryBar.maxValue = 100
-        memoryBar.controlSize = .small
-        memoryBar.width(120)
+        showSidebarButton.contentTintColor = .secondaryLabelColor
+        showSidebarButton.symbolConfiguration = .init(pointSize: 13.5, weight: .regular)
+        showSidebarButton.isHidden = true
+        showSidebarButton.onPress = { [weak self] in self?.actions.onToggleSidebar() }
 
-        memoryLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        memoryLabel.textColor = .secondaryLabelColor
-        memoryLabel.fixedWidth()
+        titleLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        titleLabel.textColor = .labelColor
+        subtitleLabel.font = .systemFont(ofSize: 11)
+        subtitleLabel.textColor = .secondaryLabelColor
 
-        queueLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        queueLabel.textColor = .systemOrange
-        queueLabel.isHidden = true
-        cancelQueueButton.small()
-        cancelQueueButton.isHidden = true
-        cancelQueueButton.onPress = { [weak self] in self?.actions.onCancelQueue() }
+        let titleCol = VPhoneStackView.vertical(spacing: 1, [titleLabel, subtitleLabel])
 
-        settingsButton.onPress = { [weak self] in self?.showSettingsPopover() }
+        syncBadgeButton.small()
+        syncBadgeButton.wantsLayer = true
+        syncBadgeButton.layer?.cornerRadius = 6
+        syncBadgeButton.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.16).cgColor
+        syncBadgeButton.contentTintColor = .controlAccentColor
+        syncBadgeButton.isHidden = true
+        syncBadgeButton.onPress = { [weak self] in self?.actions.onToggleSync(false) }
 
-        searchField.width(150)
+        toolsButton.font = .systemFont(ofSize: 12, weight: .medium)
+        toolsButton.symbolConfiguration = .init(pointSize: 12.5, weight: .regular)
+        toolsButton.contentTintColor = .labelColor
+        toolsButton.onPress = { [weak self] in self?.showToolsMenu() }
+        attentionDot.isHidden = true
 
-        filterPopup.controlSize = .small
-        filterPopup.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
-        for item in VPhoneWallFilter.allCases {
-            filterPopup.addItem(withTitle: item.title)
-        }
-        filterPopup.target = self
-        filterPopup.action = #selector(filterPicked)
+        let toolsGroup = VPhoneStackView.horizontal(spacing: 3, [toolsButton, attentionDot])
 
-        sizeSlider.controlSize = .small
-        sizeSlider.width(84)
-        sizeSlider.toolTip = String(localized: "Card Size")
+        smallPhoneIcon.image = .symbol("iphone.gen2", label: "较小")
+        smallPhoneIcon.symbolConfiguration = .init(pointSize: 10, weight: .regular)
+        smallPhoneIcon.contentTintColor = .tertiaryLabelColor
+
+        sizeSlider.controlSize = .mini
+        sizeSlider.width(88)
+        sizeSlider.toolTip = "调整设备墙卡片尺寸"
         sizeSlider.target = self
         sizeSlider.action = #selector(sizeSlid)
 
-        let row1Spacer = NSView()
-        row1Spacer.flexibleWidth()
-        let row1 = VPhoneStackView.horizontal(spacing: 8, insets: NSEdgeInsets(horizontal: 12, vertical: 6), [
-            memoryBar, memoryLabel, settingsButton, queueLabel, cancelQueueButton,
-            row1Spacer, searchField, filterPopup, sizeSlider,
-        ])
+        largePhoneIcon.image = .symbol("iphone.gen2", label: "较大")
+        largePhoneIcon.symbolConfiguration = .init(pointSize: 14, weight: .regular)
+        largePhoneIcon.contentTintColor = .tertiaryLabelColor
 
-        for btn in [
-            syncToggle, selectRunningButton, clearSelectionButton,
-            startButton, pauseAllButton, resumeAllButton, stopButton,
-            installIPAButton, snapshotRevertButton,
-        ] {
-            btn.small()
+        for btn in [listModeButton, focusButton, appearanceButton] {
+            btn.contentTintColor = .secondaryLabelColor
+            btn.symbolConfiguration = .init(pointSize: 13, weight: .regular)
         }
+        listModeButton.onPress = { [weak self] in self?.actions.onSwitchToList() }
+        focusButton.onPress = { [weak self] in self?.actions.onOpenFirstFocus() }
+        appearanceButton.onPress = { [weak self] in self?.actions.onToggleAppearance() }
 
-        syncToggle.onPress = { [weak self] in
-            guard let self else { return }
-            self.isSyncOn.toggle()
-            self.actions.onToggleSync(self.isSyncOn)
-        }
-        selectRunningButton.onPress = { [weak self] in self?.actions.onSelectRunning() }
-        clearSelectionButton.onPress = { [weak self] in self?.actions.onClearSelection() }
-        startButton.onPress = { [weak self] in self?.actions.onBatchStart() }
-        pauseAllButton.onPress = { [weak self] in self?.actions.onPauseAll() }
-        resumeAllButton.onPress = { [weak self] in self?.actions.onResumeAll() }
-        stopButton.onPress = { [weak self] in self?.actions.onBatchStop() }
-        installIPAButton.onPress = { [weak self] in self?.actions.onBatchInstallIPA() }
-        snapshotRevertButton.onPress = { [weak self] in self?.actions.onBatchSnapshotRevert() }
-
-        let row2Spacer = NSView()
-        row2Spacer.flexibleWidth()
-        let row2 = VPhoneStackView.horizontal(spacing: 6, insets: NSEdgeInsets(horizontal: 12, vertical: 6), [
-            syncToggle, selectRunningButton, clearSelectionButton,
-            VPhoneDivider(vertical: true).height(16),
-            startButton, pauseAllButton, resumeAllButton, stopButton,
-            VPhoneDivider(vertical: true).height(16),
-            installIPAButton, snapshotRevertButton,
-            row2Spacer,
+        let row = VPhoneStackView.horizontal(spacing: 12, insets: NSEdgeInsets(horizontal: 16, vertical: 8), [
+            trafficLightSpacer,
+            showSidebarButton,
+            titleCol,
+            NSView().flexibleWidth(),
+            syncBadgeButton,
+            toolsGroup,
+            VPhoneStackView.horizontal(spacing: 5, [smallPhoneIcon, sizeSlider, largePhoneIcon]),
+            focusButton,
+            listModeButton,
+            appearanceButton,
         ])
+        row.height(50)
 
         let stack = VPhoneStackView.vertical(spacing: 0, [])
-        stack.addFullWidth(row1)
-        stack.addFullWidth(VPhoneDivider())
-        stack.addFullWidth(row2)
-        stack.addFullWidth(VPhoneDivider())
+        stack.addFullWidth(row)
+        stack.addFullWidth(VPhoneWallDivider())
         embed(stack)
     }
 
     func update(
-        committedMB: Int,
-        budgetMB: Int,
-        hostTotalMB: Int,
-        reservedMB: Int,
-        activeBoots: Int,
-        queuedBoots: Int,
-        maxConcurrentBoots: Int,
         isSyncEnabled: Bool,
         selectedCount: Int,
         runningCount: Int,
         pausedCount: Int,
         stoppedCount: Int,
         cardWidth: CGFloat,
-        filter: VPhoneWallFilter,
+        hostNeedsAttention: Bool,
+        bundleNeedsAttention: Bool,
     ) {
-        currentHostTotalMB = hostTotalMB
-        currentReservedMB = reservedMB
-        currentMaxConcurrent = maxConcurrentBoots
         isSyncOn = isSyncEnabled
+        self.selectedCount = selectedCount
+        self.runningCount = runningCount
+        self.pausedCount = pausedCount
+        self.stoppedCount = stoppedCount
+        self.hostNeedsAttention = hostNeedsAttention
+        self.bundleNeedsAttention = bundleNeedsAttention
 
-        let pct = hostTotalMB > 0 ? min(100, Double(committedMB) * 100.0 / Double(hostTotalMB)) : 0
-        memoryBar.doubleValue = pct
-        let usedGB = Double(committedMB) / 1024.0
-        let totalGB = Double(hostTotalMB) / 1024.0
-        let budgetGB = Double(budgetMB) / 1024.0
-        memoryLabel.stringValue = String(format: "RAM %.1f / %.0f GB (Limit %.0f GB)", usedGB, totalGB, budgetGB)
-        if committedMB > budgetMB {
-            memoryLabel.textColor = .systemRed
-        } else if budgetMB > 0, Double(committedMB) > Double(budgetMB) * 0.8 {
-            memoryLabel.textColor = .systemOrange
+        if pausedCount > 0 {
+            subtitleLabel.stringValue = "\(runningCount) 台运行中 · \(pausedCount) 台已暂停"
         } else {
-            memoryLabel.textColor = .secondaryLabelColor
+            subtitleLabel.stringValue = "\(runningCount) 台运行中"
         }
 
-        let hasQueue = activeBoots > 0 || queuedBoots > 0
-        queueLabel.isHidden = !hasQueue
-        cancelQueueButton.isHidden = !hasQueue
-        if hasQueue {
-            queueLabel.stringValue = String(localized: "Booting \(activeBoots)/\(maxConcurrentBoots) · Queued \(queuedBoots)")
+        syncBadgeButton.isHidden = !isSyncEnabled
+        if isSyncEnabled {
+            syncBadgeButton.title = "  ● 同步操控 (\(selectedCount))  "
         }
 
-        syncToggle.title = isSyncEnabled
-            ? String(localized: "Sync On (\(selectedCount))")
-            : String(localized: "Sync Off (\(selectedCount))")
-        syncToggle.bezelColor = isSyncEnabled ? .controlAccentColor : nil
-
-        clearSelectionButton.isEnabled = selectedCount > 0
-        selectRunningButton.isEnabled = runningCount > 0
-        startButton.isEnabled = stoppedCount > 0
-        pauseAllButton.isEnabled = runningCount > 0
-        resumeAllButton.isEnabled = pausedCount > 0
-        stopButton.isEnabled = (runningCount + pausedCount + activeBoots + queuedBoots) > 0
-        installIPAButton.isEnabled = runningCount > 0
-        snapshotRevertButton.isEnabled = (runningCount + pausedCount + stoppedCount) > 0
+        attentionDot.isHidden = !(hostNeedsAttention || bundleNeedsAttention)
+        focusButton.isEnabled = runningCount > 0
 
         if abs(sizeSlider.doubleValue - Double(cardWidth)) > 0.5 {
             sizeSlider.doubleValue = Double(cardWidth)
         }
-        if let idx = VPhoneWallFilter.allCases.firstIndex(of: filter), filterPopup.indexOfSelectedItem != idx {
-            filterPopup.selectItem(at: idx)
-        }
     }
 
-    @objc private func filterPicked() {
-        let idx = filterPopup.indexOfSelectedItem
-        if VPhoneWallFilter.allCases.indices.contains(idx) {
-            actions.onFilterChanged(VPhoneWallFilter.allCases[idx])
+    private func showToolsMenu() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        let syncTitle = isSyncOn ? "关闭群控同步操控（已选 \(selectedCount) 台）" : "开启群控同步操控…"
+        menu.addItem(VPhoneMenuItem(syncTitle) { [weak self] in
+            guard let self else { return }
+            self.actions.onToggleSync(!self.isSyncOn)
+        })
+        menu.addItem(VPhoneMenuItem("全选运行中设备", isEnabled: runningCount > 0) { [weak self] in
+            self?.actions.onSelectRunning()
+        })
+        menu.addItem(VPhoneMenuItem("清空同步勾选", isEnabled: selectedCount > 0) { [weak self] in
+            self?.actions.onClearSelection()
+        })
+        menu.addItem(.separator())
+
+        menu.addItem(VPhoneMenuItem("批量启动（设备墙）", isEnabled: stoppedCount > 0) { [weak self] in
+            self?.actions.onBatchStart()
+        })
+        menu.addItem(VPhoneMenuItem("一键全暂停（并回收内存）", isEnabled: runningCount > 0) { [weak self] in
+            self?.actions.onPauseAll()
+        })
+        menu.addItem(VPhoneMenuItem("全部恢复运行", isEnabled: pausedCount > 0) { [weak self] in
+            self?.actions.onResumeAll()
+        })
+        menu.addItem(VPhoneMenuItem("批量停止", isEnabled: (runningCount + pausedCount) > 0) { [weak self] in
+            self?.actions.onBatchStop()
+        })
+        menu.addItem(.separator())
+
+        menu.addItem(VPhoneMenuItem("批量安装 IPA…", isEnabled: runningCount > 0) { [weak self] in
+            self?.actions.onBatchInstallIPA()
+        })
+        menu.addItem(VPhoneMenuItem("批量快照复位…", isEnabled: (runningCount + pausedCount + stoppedCount) > 0) { [weak self] in
+            self?.actions.onBatchSnapshotRevert()
+        })
+        menu.addItem(VPhoneMenuItem("内存上限与冷启并发设置…") { [weak self] in
+            guard let self else { return }
+            self.actions.onOpenPolicyPopover(self.toolsButton)
+        })
+        menu.addItem(.separator())
+
+        let bundleTitle = bundleNeedsAttention ? "核心组件 (Core Bundle)… ⚠" : "核心组件 (Core Bundle)…"
+        menu.addItem(VPhoneMenuItem(bundleTitle) { [weak self] in
+            self?.actions.onOpenPanel(.coreBundle)
+        })
+        menu.addItem(VPhoneMenuItem("固件缓存 (IPSW)…") { [weak self] in
+            self?.actions.onOpenPanel(.ipswCache)
+        })
+        if hostNeedsAttention {
+            menu.addItem(VPhoneMenuItem("宿主机环境检查… ⚠") { [weak self] in
+                self?.actions.onOpenPanel(.hostSetup)
+            })
         }
+        menu.addItem(VPhoneMenuItem("切换到列表视图") { [weak self] in
+            self?.actions.onSwitchToList()
+        })
+
+        let origin = NSPoint(x: 0, y: toolsButton.bounds.height + 6)
+        menu.popUp(positioning: nil, at: origin, in: toolsButton)
     }
 
     @objc private func sizeSlid() {
         actions.onCardWidthChanged(CGFloat(sizeSlider.doubleValue))
     }
-
-    private func showSettingsPopover() {
-        if let popover = settingsPopover, popover.isShown {
-            popover.close()
-            return
-        }
-        let vc = NSViewController()
-        let reservedStepper = NSStepper()
-        reservedStepper.minValue = 4
-        reservedStepper.maxValue = Double(max(4, (currentHostTotalMB / 1024) - 2))
-        reservedStepper.increment = 2
-        reservedStepper.integerValue = max(4, currentReservedMB / 1024)
-
-        let reservedValueLabel = NSTextField(labelWithString: "\(reservedStepper.integerValue) GB")
-        reservedValueLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-
-        let concStepper = NSStepper()
-        concStepper.minValue = 1
-        concStepper.maxValue = 4
-        concStepper.increment = 1
-        concStepper.integerValue = currentMaxConcurrent
-
-        let concValueLabel = NSTextField(labelWithString: "\(concStepper.integerValue)")
-        concValueLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-
-        let handler = SettingsPopoverHandler(
-            onReserved: { [weak self, reservedStepper, reservedValueLabel] in
-                let gb = reservedStepper.integerValue
-                reservedValueLabel.stringValue = "\(gb) GB"
-                self?.actions.onReservedMBChanged(gb * 1024)
-            },
-            onConcurrency: { [weak self, concStepper, concValueLabel] in
-                let c = concStepper.integerValue
-                concValueLabel.stringValue = "\(c)"
-                self?.actions.onBootConcurrencyChanged(c)
-            },
-        )
-        reservedStepper.target = handler
-        reservedStepper.action = #selector(SettingsPopoverHandler.reservedChanged)
-        concStepper.target = handler
-        concStepper.action = #selector(SettingsPopoverHandler.concurrencyChanged)
-        objc_setAssociatedObject(vc, "handler", handler, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-
-        let rowA = VPhoneStackView.horizontal(spacing: 8, [
-            NSTextField(labelWithString: String(localized: "Host Reserved RAM:")),
-            reservedValueLabel,
-            reservedStepper,
-        ])
-        let rowB = VPhoneStackView.horizontal(spacing: 8, [
-            NSTextField(labelWithString: String(localized: "Max Concurrent Boots:")),
-            concValueLabel,
-            concStepper,
-        ])
-        let root = VPhoneStackView.vertical(spacing: 10, insets: NSEdgeInsets(all: 12), [rowA, rowB])
-        vc.view = root
-
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = vc
-        popover.show(relativeTo: settingsButton.bounds, of: settingsButton, preferredEdge: .maxY)
-        settingsPopover = popover
-    }
 }
 
-private final class SettingsPopoverHandler: NSObject {
-    let onReserved: () -> Void
-    let onConcurrency: () -> Void
-
-    init(onReserved: @escaping () -> Void, onConcurrency: @escaping () -> Void) {
-        self.onReserved = onReserved
-        self.onConcurrency = onConcurrency
+private final class AttentionDotView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        width(6).height(6)
     }
 
-    @objc func reservedChanged() { onReserved() }
-    @objc func concurrencyChanged() { onConcurrency() }
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
+    override func draw(_: NSRect) {
+        NSColor.systemOrange.setFill()
+        NSBezierPath(ovalIn: bounds).fill()
+    }
 }

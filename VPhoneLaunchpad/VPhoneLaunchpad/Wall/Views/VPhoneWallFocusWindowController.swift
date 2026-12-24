@@ -16,7 +16,7 @@ final class VPhoneWallFocusWindowController: NSWindowController, NSWindowDelegat
 
     private let statusLabel = NSTextField(labelWithString: "")
     private let ramLabel = NSTextField(labelWithString: "")
-    private let pauseButton = VPhoneButton(String(localized: "Pause"), symbol: "pause.fill")
+    private let pauseButton = VPhoneButton("暂停", symbol: "pause.fill")
     private let networkToggle = VPhoneSwitch()
     private var stopObservingProfile: (() -> Void)?
     private var networkUp = true
@@ -83,46 +83,46 @@ final class VPhoneWallFocusWindowController: NSWindowController, NSWindowDelegat
         ramLabel.textColor = .secondaryLabelColor
         ramLabel.maximumNumberOfLines = 2
 
-        let hwHeading = sectionHeader(String(localized: "Hardware"))
-        let homeBtn = VPhoneButton(String(localized: "Home"), symbol: "house") { [weak self] in
+        let hwHeading = sectionHeader("硬件按键")
+        let homeBtn = VPhoneButton("主屏幕", symbol: "house") { [weak self] in
             self?.sendButton("home")
         }
-        let powerBtn = VPhoneButton(String(localized: "Power / Lock"), symbol: "power") { [weak self] in
+        let powerBtn = VPhoneButton("电源 / 锁屏", symbol: "power") { [weak self] in
             self?.sendButton("power")
         }
-        let volUpBtn = VPhoneButton(String(localized: "Vol +"), symbol: "speaker.plus") { [weak self] in
+        let volUpBtn = VPhoneButton("音量 +", symbol: "speaker.plus") { [weak self] in
             self?.sendButton("volup")
         }
-        let volDownBtn = VPhoneButton(String(localized: "Vol −"), symbol: "speaker.minus") { [weak self] in
+        let volDownBtn = VPhoneButton("音量 −", symbol: "speaker.minus") { [weak self] in
             self?.sendButton("voldown")
         }
-        let screenshotBtn = VPhoneButton(String(localized: "Screenshot"), symbol: "camera") { [weak self] in
+        let screenshotBtn = VPhoneButton("截图到桌面", symbol: "camera") { [weak self] in
             self?.takeScreenshot()
         }
-        let pasteBtn = VPhoneButton(String(localized: "Paste Clipboard"), symbol: "doc.on.clipboard") { [weak self] in
+        let pasteBtn = VPhoneButton("粘贴剪贴板", symbol: "doc.on.clipboard") { [weak self] in
             if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
                 self?.sendPaste(text)
             }
         }
 
-        let toolsHeading = sectionHeader(String(localized: "Tools"))
-        let installBtn = VPhoneButton(String(localized: "Install IPA…"), symbol: "square.and.arrow.down") { [weak self] in
+        let toolsHeading = sectionHeader("调试与工具")
+        let installBtn = VPhoneButton("安装 IPA…", symbol: "square.and.arrow.down") { [weak self] in
             self?.pickAndInstallIPA()
         }
-        let consoleBtn = VPhoneButton(String(localized: "Console Log"), symbol: "terminal") { [weak self] in
+        let consoleBtn = VPhoneButton("控制台日志", symbol: "terminal") { [weak self] in
             guard let self else { return }
             self.model.machineSheetRequest = .console(self.machine)
         }
-        let snapshotsBtn = VPhoneButton(String(localized: "Snapshots…"), symbol: "clock.arrow.circlepath") { [weak self] in
+        let snapshotsBtn = VPhoneButton("快照管理…", symbol: "clock.arrow.circlepath") { [weak self] in
             guard let self else { return }
             self.model.machineSheetRequest = .snapshots(self.machine)
         }
-        let usbBtn = VPhoneButton(String(localized: "USB Connection…"), symbol: "cable.connector") { [weak self] in
+        let usbBtn = VPhoneButton("USB 透传…", symbol: "cable.connector") { [weak self] in
             guard let self else { return }
             self.model.machineSheetRequest = .usbClient(self.machine)
         }
 
-        let sysHeading = sectionHeader(String(localized: "Runtime"))
+        let sysHeading = sectionHeader("运行控制")
         pauseButton.onPress = { [weak self] in
             guard let self else { return }
             Task {
@@ -134,14 +134,14 @@ final class VPhoneWallFocusWindowController: NSWindowController, NSWindowDelegat
                 self.refreshSidebarState()
             }
         }
-        let reclaimBtn = VPhoneButton(String(localized: "Reclaim RAM"), symbol: "memorychip") { [weak self] in
+        let reclaimBtn = VPhoneButton("回收空闲内存", symbol: "memorychip") { [weak self] in
             guard let self else { return }
             Task {
                 await self.wall.reclaimMemoryNow(self.machine)
                 self.refreshSidebarState()
             }
         }
-        let stopBtn = VPhoneButton(String(localized: "Stop VM"), symbol: "stop.fill") { [weak self] in
+        let stopBtn = VPhoneButton("停止虚拟机", symbol: "stop.fill") { [weak self] in
             guard let self else { return }
             Task {
                 await self.wall.stopMachines([self.machine])
@@ -162,7 +162,7 @@ final class VPhoneWallFocusWindowController: NSWindowController, NSWindowDelegat
             }
         }
         let netRow = VPhoneStackView.horizontal(spacing: 8, [
-            NSTextField(labelWithString: String(localized: "Network Link")),
+            NSTextField(labelWithString: "网络连接"),
             NSView().flexibleWidth(),
             networkToggle,
         ])
@@ -221,17 +221,17 @@ final class VPhoneWallFocusWindowController: NSWindowController, NSWindowDelegat
         let isPaused = wall.pausedMachines.contains(machine)
         let tel = wall.telemetry[machine]
         let fps = Int((tel?.currentFPS ?? 0).rounded())
-        let transport = tel?.transport == .sharedMemoryUMA ? "Zero-Copy" : "HEVC"
+        let transport = tel?.transport == .sharedMemoryUMA ? "零拷贝" : "HEVC"
         statusLabel.stringValue = isPaused
-            ? String(localized: "Paused")
-            : String(localized: "Running · \(fps) fps (\(transport))")
+            ? "已暂停"
+            : "运行中 · \(fps) fps（\(transport)）"
         if let cur = tel?.currentMemoryMB {
-            let minText = tel?.minMemoryMB.map { " / min \($0) MB" } ?? ""
-            ramLabel.stringValue = String(localized: "Guest RAM: \(cur) MB\(minText)")
+            let minText = tel?.minMemoryMB.map { " / 下限 \($0) MB" } ?? ""
+            ramLabel.stringValue = "虚拟机内存：\(cur) MB\(minText)"
         } else {
-            ramLabel.stringValue = String(localized: "Guest RAM: —")
+            ramLabel.stringValue = "虚拟机内存：—"
         }
-        pauseButton.title = isPaused ? String(localized: "Resume") : String(localized: "Pause")
+        pauseButton.title = isPaused ? "恢复运行" : "暂停"
         pauseButton.setSymbol(isPaused ? "play.fill" : "pause.fill")
         displayView.isInteractionEnabled = !isPaused
     }

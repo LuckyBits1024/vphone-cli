@@ -82,6 +82,7 @@ final class VPhoneLaunchpadMachinesController: VPhoneViewController {
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        applyWindowChrome(for: model.wall.viewMode)
         focusTable()
     }
 
@@ -138,6 +139,51 @@ final class VPhoneLaunchpadMachinesController: VPhoneViewController {
         }
         runItem.isHidden = (mode == .wall)
         actionsItem.isHidden = (mode == .wall)
+        applyWindowChrome(for: mode)
+    }
+
+    private func applyWindowChrome(for mode: VPhoneWallViewMode) {
+        guard let window = view.window else { return }
+        switch mode {
+        case .wall:
+            if window.toolbar != nil {
+                window.toolbar = nil
+            }
+            window.titlebarAppearsTransparent = true
+            window.backgroundColor = VPhoneWallPalette.canvasBackground
+            ensureComfortableWallSize(for: window)
+        case .list:
+            if window.toolbar !== toolbar.toolbar {
+                toolbar.install(in: window)
+            }
+            window.titlebarAppearsTransparent = false
+            window.backgroundColor = .windowBackgroundColor
+            window.appearance = nil
+        }
+    }
+
+    private func ensureComfortableWallSize(for window: NSWindow) {
+        let current = window.frame
+        let targetW = max(current.width, 1080)
+        let targetH = max(current.height, 680)
+        guard targetW > current.width + 1 || targetH > current.height + 1 else { return }
+        var next = NSRect(
+            x: current.origin.x,
+            y: current.origin.y - (targetH - current.height),
+            width: targetW,
+            height: targetH,
+        )
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            next.size.width = min(next.size.width, visible.width - 40)
+            next.size.height = min(next.size.height, visible.height - 40)
+            if next.maxX > visible.maxX {
+                next.origin.x = max(visible.minX, visible.maxX - next.size.width)
+            }
+            if next.minY < visible.minY {
+                next.origin.y = visible.minY + 20
+            }
+        }
+        window.setFrame(next, display: true, animate: false)
     }
 
     // MARK: - List

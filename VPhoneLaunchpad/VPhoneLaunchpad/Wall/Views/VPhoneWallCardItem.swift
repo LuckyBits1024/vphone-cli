@@ -1,7 +1,8 @@
 import AppKit
 import VPhoneInterfaceKit
 
-/// One tile in the Device Wall `NSCollectionView`.
+/// Floating phone card displayed on the Device Wall dot-grid canvas for active
+/// (running, booting, queued, paused, or panicked) instances.
 final class VPhoneWallCardItem: NSCollectionViewItem {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("VPhoneWallCardItem")
 
@@ -29,7 +30,8 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
     private var callbacks: Callbacks?
     private var lastRippleID: UUID?
 
-    private let cardBox = NSView()
+    private let shadowHost = NSView()
+    private let cardBox = WallCardBoxView()
     private let selectCheck = VPhoneCheckbox("")
     private let statusDot = NSView()
     private let nameLabel = NSTextField(labelWithString: "")
@@ -45,14 +47,14 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
     private let overlaySecondaryButton = VPhoneButton("")
     private let overlaySpinner = VPhoneSpinnerView()
 
-    private let homeButton = VPhoneButton("", symbol: "house", look: .borderless, help: String(localized: "Home"))
-    private let pauseButton = VPhoneButton("", symbol: "pause.fill", look: .borderless, help: String(localized: "Pause"))
-    private let powerButton = VPhoneButton("", symbol: "play.fill", look: .borderless, help: String(localized: "Start"))
-    private let focusButton = VPhoneButton("", symbol: "arrow.up.left.and.arrow.down.right", look: .borderless, help: String(localized: "Focus Window"))
+    private let homeButton = VPhoneButton("", symbol: "house", look: .borderless, help: "主屏幕")
+    private let pauseButton = VPhoneButton("", symbol: "pause.fill", look: .borderless, help: "暂停并回收内存")
+    private let powerButton = VPhoneButton("", symbol: "stop.fill", look: .borderless, help: "停止")
+    private let focusButton = VPhoneButton("", symbol: "arrow.up.left.and.arrow.down.right", look: .borderless, help: "单机专注窗口")
     private let fpsLabel = NSTextField(labelWithString: "")
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 420))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 520))
         root.wantsLayer = true
         self.view = root
         buildLayout()
@@ -67,27 +69,32 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
     }
 
     private func buildLayout() {
-        cardBox.wantsLayer = true
-        cardBox.layer?.cornerRadius = 10
-        cardBox.layer?.borderWidth = 1
-        cardBox.layer?.borderColor = NSColor.separatorColor.cgColor
-        cardBox.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
-        cardBox.layer?.masksToBounds = true
-        view.embed(cardBox)
+        shadowHost.wantsLayer = true
+        shadowHost.shadow = NSShadow()
+        shadowHost.layer?.shadowColor = NSColor.black.cgColor
+        shadowHost.layer?.shadowOpacity = 0.14
+        shadowHost.layer?.shadowRadius = 10
+        shadowHost.layer?.shadowOffset = CGSize(width: 0, height: -4)
+        view.embed(shadowHost, insets: NSEdgeInsets(all: 4))
 
-        // Header
+        cardBox.wantsLayer = true
+        cardBox.layer?.cornerRadius = 14
+        cardBox.layer?.masksToBounds = true
+        shadowHost.embed(cardBox)
+
+        // Slim top chrome
         statusDot.wantsLayer = true
-        statusDot.layer?.cornerRadius = 4
-        statusDot.width(8).height(8)
+        statusDot.layer?.cornerRadius = 3.5
+        statusDot.width(7).height(7)
 
         nameLabel.font = .systemFont(ofSize: 12, weight: .semibold)
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        metaLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        metaLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
         metaLabel.textColor = .secondaryLabelColor
 
-        badgeLabel.font = .systemFont(ofSize: 9, weight: .semibold)
+        badgeLabel.font = .systemFont(ofSize: 9.5, weight: .semibold)
         badgeLabel.textColor = .white
         badgeLabel.wantsLayer = true
         badgeLabel.layer?.cornerRadius = 4
@@ -95,24 +102,25 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
         badgeLabel.alignment = .center
         badgeLabel.isHidden = true
 
-        let header = VPhoneStackView.horizontal(spacing: 6, insets: NSEdgeInsets(horizontal: 8, vertical: 6), [
-            selectCheck, statusDot, nameLabel, badgeLabel, metaLabel,
+        let header = VPhoneStackView.horizontal(spacing: 6, insets: NSEdgeInsets(horizontal: 10, vertical: 6), [
+            selectCheck, statusDot, nameLabel, badgeLabel, NSView().flexibleWidth(), metaLabel,
         ])
         header.height(30)
 
-        // Screen container
+        // Screen viewport
         let screenContainer = NSView()
         screenContainer.wantsLayer = true
         screenContainer.layer?.backgroundColor = NSColor.black.cgColor
         screenContainer.embed(displayView)
 
         overlayView.wantsLayer = true
-        overlayView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.62).cgColor
+        overlayView.appearance = NSAppearance(named: .darkAqua)
+        overlayView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
         screenContainer.embed(overlayView)
 
-        overlayIcon.symbolConfiguration = .init(pointSize: 28, weight: .regular)
-        overlayIcon.contentTintColor = .secondaryLabelColor
-        overlayTitle.font = .systemFont(ofSize: 12, weight: .medium)
+        overlayIcon.symbolConfiguration = .init(pointSize: 28, weight: .light)
+        overlayIcon.contentTintColor = NSColor.white.withAlphaComponent(0.7)
+        overlayTitle.font = .systemFont(ofSize: 13, weight: .semibold)
         overlayTitle.textColor = .white
         overlayTitle.alignment = .center
         overlaySubtitle.font = .systemFont(ofSize: 11)
@@ -120,7 +128,9 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
         overlaySubtitle.alignment = .center
         overlaySubtitle.maximumNumberOfLines = 2
         overlaySubtitle.lineBreakMode = .byTruncatingTail
+
         overlayPrimaryButton.small()
+        overlayPrimaryButton.bezelColor = .controlAccentColor
         overlaySecondaryButton.small()
         overlaySecondaryButton.isHidden = true
 
@@ -128,29 +138,29 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
         let overlayStack = VPhoneStackView.vertical(spacing: 8, alignment: .centerX, [
             overlayIcon, overlaySpinner, overlayTitle, overlaySubtitle, overlayButtons,
         ])
-        overlayView.embedCentered(overlayStack, margin: 12)
+        overlayView.embedCentered(overlayStack, margin: 14)
 
-        // Footer quick actions
+        // Slim bottom chrome
         fpsLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
-        fpsLabel.textColor = .secondaryLabelColor
+        fpsLabel.textColor = .tertiaryLabelColor
         fpsLabel.flexibleWidth()
-        let footer = VPhoneStackView.horizontal(spacing: 6, insets: NSEdgeInsets(horizontal: 8, vertical: 4), [
+        for btn in [homeButton, pauseButton, powerButton, focusButton] {
+            btn.contentTintColor = .secondaryLabelColor
+        }
+        let footer = VPhoneStackView.horizontal(spacing: 6, insets: NSEdgeInsets(horizontal: 10, vertical: 4), [
             homeButton, pauseButton, powerButton, fpsLabel, focusButton,
         ])
         footer.height(28)
 
-        let dividerTop = VPhoneDivider()
-        let dividerBottom = VPhoneDivider()
         let stack = VPhoneStackView.vertical(spacing: 0, [])
         stack.addFullWidth(header)
-        stack.addFullWidth(dividerTop)
+        stack.addFullWidth(VPhoneWallDivider())
         stack.addFullWidth(screenContainer)
-        stack.addFullWidth(dividerBottom)
+        stack.addFullWidth(VPhoneWallDivider())
         stack.addFullWidth(footer)
         screenContainer.setContentHuggingPriority(.init(1), for: .vertical)
         cardBox.embed(stack)
 
-        // Wire static actions
         selectCheck.onChange = { [weak self] on in self?.callbacks?.onToggleSelect(on) }
         homeButton.onPress = { [weak self] in self?.callbacks?.onHome() }
         pauseButton.onPress = { [weak self] in self?.callbacks?.onPauseOrResume() }
@@ -164,6 +174,11 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
         displayView.onScroll = { [weak self] ph, dx, dy, pt in self?.callbacks?.onScroll(ph, dx, dy, pt) }
         displayView.onDropIPA = { [weak self] url in self?.callbacks?.onDropIPA(url) }
         displayView.onMetrics = { [weak self] fps, w, h, tr in self?.callbacks?.onMetrics(fps, w, h, tr) }
+    }
+
+    func refreshAppearance() {
+        cardBox.needsDisplay = true
+        view.needsDisplay = true
     }
 
     func configure(
@@ -181,6 +196,7 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
         self.machinePath = machine.path
         self.callbacks = callbacks
 
+        selectCheck.isHidden = !(isSyncEnabled || isSelected)
         selectCheck.isOn = isSelected
         nameLabel.stringValue = machine.name
 
@@ -190,25 +206,20 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
             metaLabel.stringValue = "\(machine.memoryMB / 1024)G"
         }
 
-        // Border & sync badge
         if case .panicked = phase {
-            cardBox.layer?.borderWidth = 2
-            cardBox.layer?.borderColor = NSColor.systemRed.cgColor
+            cardBox.highlightBorderColor = .systemRed
             badgeLabel.isHidden = true
         } else if isSyncEnabled, isSelected {
-            cardBox.layer?.borderWidth = 2
             let color: NSColor = isLeader ? .controlAccentColor : .systemTeal
-            cardBox.layer?.borderColor = color.cgColor
-            badgeLabel.stringValue = isLeader ? " " + String(localized: "Lead") + " " : " " + String(localized: "Sync") + " "
+            cardBox.highlightBorderColor = color
+            badgeLabel.stringValue = isLeader ? " 主控 " : " 同步 "
             badgeLabel.layer?.backgroundColor = color.cgColor
             badgeLabel.isHidden = false
         } else {
-            cardBox.layer?.borderWidth = 1
-            cardBox.layer?.borderColor = NSColor.separatorColor.cgColor
+            cardBox.highlightBorderColor = nil
             badgeLabel.isHidden = true
         }
 
-        // Phase presentation
         overlaySpinner.isHidden = true
         overlaySecondaryButton.isHidden = true
         displayView.isInteractionEnabled = false
@@ -220,17 +231,16 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
             overlayView.isHidden = false
             overlayIcon.isHidden = false
             overlayIcon.image = .symbol("iphone", label: machine.name)
-            overlayTitle.stringValue = bootError == nil ? String(localized: "Stopped") : String(localized: "Boot Failed")
+            overlayTitle.stringValue = bootError == nil ? "已停止" : "启动失败"
             overlaySubtitle.stringValue = bootError ?? (machine.restoreInfo.map { "iOS \($0.ios.version)" } ?? "")
             overlayPrimaryButton.isHidden = false
-            overlayPrimaryButton.title = String(localized: "Start")
+            overlayPrimaryButton.title = "启动"
             overlayPrimaryButton.onPress = { [weak self] in self?.callbacks?.onStart() }
 
             homeButton.isEnabled = false
             pauseButton.isEnabled = false
             focusButton.isEnabled = false
-            powerButton.setSymbol("play.fill", label: String(localized: "Start"))
-            powerButton.toolTip = String(localized: "Start in Device Wall")
+            powerButton.setSymbol("play.fill", label: "启动")
             powerButton.onPress = { [weak self] in self?.callbacks?.onStart() }
             fpsLabel.stringValue = ""
 
@@ -240,36 +250,36 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
             overlayView.isHidden = false
             overlayIcon.isHidden = true
             overlaySpinner.isHidden = false
-            overlayTitle.stringValue = String(localized: "Queued #\(position)")
-            overlaySubtitle.stringValue = String(localized: "Waiting for boot slot…")
+            overlayTitle.stringValue = "排队中 #\(position)"
+            overlaySubtitle.stringValue = "等待并发启动槽位…"
             overlayPrimaryButton.isHidden = false
-            overlayPrimaryButton.title = String(localized: "Cancel")
+            overlayPrimaryButton.title = "取消排队"
             overlayPrimaryButton.onPress = { [weak self] in self?.callbacks?.onCancelQueue() }
 
             homeButton.isEnabled = false
             pauseButton.isEnabled = false
             focusButton.isEnabled = false
-            powerButton.setSymbol("xmark.circle", label: String(localized: "Cancel"))
+            powerButton.setSymbol("xmark.circle", label: "取消")
             powerButton.onPress = { [weak self] in self?.callbacks?.onCancelQueue() }
-            fpsLabel.stringValue = String(localized: "Queued")
+            fpsLabel.stringValue = "排队中"
 
         case let .booting(stage):
             statusDot.layer?.backgroundColor = NSColor.systemYellow.cgColor
             overlayView.isHidden = false
             overlayIcon.isHidden = true
             overlaySpinner.isHidden = false
-            overlayTitle.stringValue = String(localized: "Booting")
+            overlayTitle.stringValue = "正在启动"
             overlaySubtitle.stringValue = stage
             overlayPrimaryButton.isHidden = false
-            overlayPrimaryButton.title = String(localized: "Stop")
+            overlayPrimaryButton.title = "停止"
             overlayPrimaryButton.onPress = { [weak self] in self?.callbacks?.onStop() }
 
             homeButton.isEnabled = false
             pauseButton.isEnabled = false
             focusButton.isEnabled = false
-            powerButton.setSymbol("stop.fill", label: String(localized: "Stop"))
+            powerButton.setSymbol("stop.fill", label: "停止")
             powerButton.onPress = { [weak self] in self?.callbacks?.onStop() }
-            fpsLabel.stringValue = String(localized: "Booting…")
+            fpsLabel.stringValue = "启动中…"
 
         case let .running(mode):
             statusDot.layer?.backgroundColor = NSColor.systemGreen.cgColor
@@ -280,30 +290,30 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
                 displayView.connect(to: endpoint, profile: streamProfile)
                 homeButton.isEnabled = true
                 pauseButton.isEnabled = true
-                pauseButton.setSymbol("pause.fill", label: String(localized: "Pause"))
-                pauseButton.toolTip = String(localized: "Pause (reclaim RAM)")
+                pauseButton.setSymbol("pause.fill", label: "暂停")
+                pauseButton.toolTip = "暂停并回收空闲内存"
                 focusButton.isEnabled = true
                 let fps = Int((telemetry?.currentFPS ?? 0).rounded())
-                let modeTag = telemetry?.transport == .sharedMemoryUMA ? "ZC" : "HEVC"
+                let modeTag = telemetry?.transport == .sharedMemoryUMA ? "零拷贝" : "HEVC"
                 fpsLabel.stringValue = fps > 0 ? "\(fps) fps · \(modeTag)" : modeTag
             case .externalWindow:
                 displayView.disconnect()
                 overlayView.isHidden = false
                 overlayIcon.isHidden = false
-                overlayIcon.image = .symbol("macwindow", label: String(localized: "External Window"))
-                overlayTitle.stringValue = String(localized: "Running Externally")
-                overlaySubtitle.stringValue = String(localized: "Restart in Device Wall to view screen")
+                overlayIcon.image = .symbol("macwindow", label: "外部窗口")
+                overlayTitle.stringValue = "外部独立窗口运行中"
+                overlaySubtitle.stringValue = "切换为设备墙模式后可在此同屏操控"
                 overlayPrimaryButton.isHidden = false
-                overlayPrimaryButton.title = String(localized: "Switch to Wall")
+                overlayPrimaryButton.title = "切换到设备墙"
                 overlayPrimaryButton.onPress = { [weak self] in self?.callbacks?.onSwitchToWall() }
                 homeButton.isEnabled = false
                 pauseButton.isEnabled = true
-                pauseButton.setSymbol("pause.fill", label: String(localized: "Pause"))
+                pauseButton.setSymbol("pause.fill", label: "暂停")
                 focusButton.isEnabled = false
-                fpsLabel.stringValue = String(localized: "External")
+                fpsLabel.stringValue = "外部窗口"
             }
-            powerButton.setSymbol("stop.fill", label: String(localized: "Stop"))
-            powerButton.toolTip = String(localized: "Stop")
+            powerButton.setSymbol("stop.fill", label: "停止")
+            powerButton.toolTip = "停止虚拟机"
             powerButton.onPress = { [weak self] in self?.callbacks?.onStop() }
 
         case .paused:
@@ -311,41 +321,41 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
             displayView.updateProfile(.suspended)
             overlayView.isHidden = false
             overlayIcon.isHidden = false
-            overlayIcon.image = .symbol("pause.circle.fill", label: String(localized: "Paused"))
-            overlayTitle.stringValue = String(localized: "Paused")
-            overlaySubtitle.stringValue = String(localized: "0% CPU · RAM reclaimed")
+            overlayIcon.image = .symbol("pause.circle.fill", label: "已暂停")
+            overlayTitle.stringValue = "已暂停"
+            overlaySubtitle.stringValue = "0% CPU · 已回收空闲内存"
             overlayPrimaryButton.isHidden = false
-            overlayPrimaryButton.title = String(localized: "Resume")
+            overlayPrimaryButton.title = "恢复运行"
             overlayPrimaryButton.onPress = { [weak self] in self?.callbacks?.onPauseOrResume() }
             homeButton.isEnabled = false
             pauseButton.isEnabled = true
-            pauseButton.setSymbol("play.fill", label: String(localized: "Resume"))
-            pauseButton.toolTip = String(localized: "Resume")
+            pauseButton.setSymbol("play.fill", label: "恢复")
+            pauseButton.toolTip = "恢复运行"
             focusButton.isEnabled = true
-            powerButton.setSymbol("stop.fill", label: String(localized: "Stop"))
+            powerButton.setSymbol("stop.fill", label: "停止")
             powerButton.onPress = { [weak self] in self?.callbacks?.onStop() }
-            fpsLabel.stringValue = String(localized: "Paused")
+            fpsLabel.stringValue = "已暂停"
 
         case .panicked:
             statusDot.layer?.backgroundColor = NSColor.systemRed.cgColor
             displayView.disconnect()
             overlayView.isHidden = false
             overlayIcon.isHidden = false
-            overlayIcon.image = .symbol("exclamationmark.octagon.fill", color: .systemRed, label: String(localized: "Kernel Panic"))
-            overlayTitle.stringValue = String(localized: "Kernel Panic")
-            overlaySubtitle.stringValue = String(localized: "Inspect console log or stop VM")
+            overlayIcon.image = .symbol("exclamationmark.octagon.fill", color: .systemRed, label: "内核 Panic")
+            overlayTitle.stringValue = "内核异常 (Panic)"
+            overlaySubtitle.stringValue = "请查看控制台日志或停止虚拟机"
             overlayPrimaryButton.isHidden = false
-            overlayPrimaryButton.title = String(localized: "Console")
+            overlayPrimaryButton.title = "查看日志"
             overlayPrimaryButton.onPress = { [weak self] in self?.callbacks?.onOpenConsole() }
             overlaySecondaryButton.isHidden = false
-            overlaySecondaryButton.title = String(localized: "Stop")
+            overlaySecondaryButton.title = "停止"
             overlaySecondaryButton.onPress = { [weak self] in self?.callbacks?.onStop() }
             homeButton.isEnabled = false
             pauseButton.isEnabled = false
             focusButton.isEnabled = false
-            powerButton.setSymbol("stop.fill", label: String(localized: "Stop"))
+            powerButton.setSymbol("stop.fill", label: "停止")
             powerButton.onPress = { [weak self] in self?.callbacks?.onStop() }
-            fpsLabel.stringValue = String(localized: "Panic")
+            fpsLabel.stringValue = "Panic"
         }
 
         if let ripple, ripple.id != lastRippleID {
@@ -353,10 +363,31 @@ final class VPhoneWallCardItem: NSCollectionViewItem {
             displayView.showSyncRipple(at: ripple.point)
         }
 
-        // Attach dynamic context menu
-        let menu = VPhoneDynamicMenu { [weak self] in
+        view.menu = VPhoneDynamicMenu { [weak self] in
             self?.callbacks?.contextMenuProvider() ?? []
         }
-        view.menu = menu
+    }
+}
+
+/// Appearance-reactive rounded container for Device Wall cards so card chrome
+/// and borders immediately adapt when switching light / dark appearance.
+private final class WallCardBoxView: NSView {
+    var highlightBorderColor: NSColor? {
+        didSet { needsDisplay = true }
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = VPhoneWallPalette.cardChromeBackground.cgColor
+            if let highlight = highlightBorderColor {
+                layer?.borderWidth = 2
+                layer?.borderColor = highlight.cgColor
+            } else {
+                layer?.borderWidth = 1
+                layer?.borderColor = VPhoneWallPalette.warmDivider.cgColor
+            }
+        }
     }
 }

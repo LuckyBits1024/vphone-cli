@@ -46,6 +46,7 @@ final class VPhoneWallSessionStore {
     let bootQueue = VPhoneWallBootQueue()
     let sync = VPhoneWallSyncController()
     let inputRouter = VPhoneWallInputRouter()
+    let systemMetrics = VPhoneWallSystemMetrics()
     @ObservationIgnored
     private(set) lazy var batch = VPhoneWallBatchCoordinator(
         library: library,
@@ -83,6 +84,9 @@ final class VPhoneWallSessionStore {
         Task { await restoreSavedEndpoints() }
         telemetryTask?.cancel()
         telemetryTask = Task { @MainActor [weak self] in
+            // Quick initial warm-up so host CPU % delta populates immediately on launch.
+            await self?.refreshTelemetry()
+            try? await Task.sleep(for: .milliseconds(450))
             while !Task.isCancelled {
                 await self?.refreshTelemetry()
                 try? await Task.sleep(for: .seconds(3))
@@ -212,7 +216,7 @@ final class VPhoneWallSessionStore {
         }
         let decision = evaluateStart([machine])
         if decision.isBlocked, !force {
-            bootErrors[machine] = String(localized: "Blocked by host memory limit")
+            bootErrors[machine] = "已达宿主机内存安全上限"
             return false
         }
         bootErrors.removeValue(forKey: machine)
@@ -235,7 +239,7 @@ final class VPhoneWallSessionStore {
         reportStage: @escaping @MainActor (String) -> Void,
     ) async -> Bool {
         let token = Self.generateToken()
-        reportStage(String(localized: "Launching VM…"))
+        reportStage("正在启动虚拟机…")
 
         var earlyResult: (URL, pid_t)?
         let startResult = await library.startForWall(
@@ -266,7 +270,7 @@ final class VPhoneWallSessionStore {
             break
         }
 
-        reportStage(String(localized: "Waiting for API port…"))
+        reportStage("等待 API 端口就绪…")
         let bound: (URL, pid_t)?
         if let earlyResult {
             bound = earlyResult
@@ -278,7 +282,7 @@ final class VPhoneWallSessionStore {
             if Task.isCancelled {
                 await library.stop(machine)
             } else {
-                bootErrors[machine] = String(localized: "Timed out waiting for API listener")
+                bootErrors[machine] = "等待 API 监听端口超时"
             }
             return false
         }
@@ -294,15 +298,15 @@ final class VPhoneWallSessionStore {
         inputRouter.register(endpoint: endpoint)
         saveEndpointsCache()
 
-        reportStage(String(localized: "Waiting for vphoned…"))
+        reportStage("等待 vphoned 响应…")
         let healthy = await waitForHealth(endpoint: endpoint, machine: machine, timeoutSeconds: 150)
         if !healthy {
             if library.panicked.contains(machine) {
-                bootErrors[machine] = String(localized: "Kernel panic during boot")
+                bootErrors[machine] = "启动过程中发生内核异常"
             } else if Task.isCancelled {
                 await library.stop(machine)
             } else {
-                bootErrors[machine] = String(localized: "vphoned did not answer in time")
+                bootErrors[machine] = "等待 vphoned 响应超时"
             }
             return false
         }
@@ -479,9 +483,21 @@ final class VPhoneWallSessionStore {
 
         // Poll balloon telemetry on running machines (lightweight local socket).
         let running = library.machines.map(\.path).filter { library.state(of: $0) == .running }
+        var wallPIDs: Set<pid_t> = []
+        var otherPIDs: Set<pid_t> = []
         for path in running {
             await refreshBalloon(for: path)
+            let pids = library.runningPIDs(of: path)
+            if endpoints[path] != nil, !pausedMachines.contains(path) {
+                wallPIDs.formUnion(pids)
+                if pids.isEmpty, let epPID = endpoints[path]?.pid, epPID > 0 {
+                    wallPIDs.insert(epPID)
+                }
+            } else {
+                otherPIDs.formUnion(pids)
+            }
         }
+        systemMetrics.refresh(machines: library.machines, wallPIDs: wallPIDs, otherVMPIDs: otherPIDs)
     }
 
     private func refreshBalloon(for machine: Path) async {

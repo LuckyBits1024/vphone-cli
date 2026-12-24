@@ -12,13 +12,13 @@ final class VPhoneWallBatchIPASheet: VPhoneSheetController {
     private var ipaURL: URL?
 
     private let pathLabel = NSTextField(labelWithString: "")
-    private let chooseButton = VPhoneButton(String(localized: "Choose IPA…"))
-    private let launchCheck = VPhoneCheckbox(String(localized: "Launch app after installation"))
-    private let installdCheck = VPhoneCheckbox(String(localized: "Install via installd (requires ideviceinstaller)"))
+    private let chooseButton = VPhoneButton("选择 IPA…")
+    private let launchCheck = VPhoneCheckbox("安装完成后自动启动应用")
+    private let installdCheck = VPhoneCheckbox("通过 installd 安装（需安装 ideviceinstaller）")
     private let statusStack = VPhoneStackView.vertical(spacing: 6, [])
-    private let installButton = VPhoneButton(String(localized: "Install"), look: .prominent)
-    private let retryButton = VPhoneButton(String(localized: "Retry Failed"))
-    private let closeButton = VPhoneButton(String(localized: "Done"))
+    private let installButton = VPhoneButton("开始安装", look: .prominent)
+    private let retryButton = VPhoneButton("重试失败项")
+    private let closeButton = VPhoneButton("完成")
 
     private var rowLabels: [Path: NSTextField] = [:]
     private var isExecuting = false
@@ -27,7 +27,7 @@ final class VPhoneWallBatchIPASheet: VPhoneSheetController {
         self.wall = wall
         self.targets = targets
         ipaURL = preselectedIPA
-        super.init(title: String(localized: "Batch Install IPA (\(targets.count))"), width: 520)
+        super.init(title: "批量安装 IPA（\(targets.count) 台）", width: 520)
     }
 
     override func viewDidLoad() {
@@ -46,7 +46,7 @@ final class VPhoneWallBatchIPASheet: VPhoneSheetController {
             let name = NSTextField(labelWithString: target.name)
             name.font = .systemFont(ofSize: 12, weight: .medium)
             name.width(140)
-            let state = NSTextField(labelWithString: String(localized: "Ready"))
+            let state = NSTextField(labelWithString: "待安装")
             state.font = .systemFont(ofSize: 11)
             state.textColor = .secondaryLabelColor
             state.lineBreakMode = .byTruncatingTail
@@ -139,25 +139,25 @@ final class VPhoneWallBatchIPASheet: VPhoneSheetController {
         guard let label = rowLabels[item.id] else { return }
         switch item.state {
         case .pending:
-            label.stringValue = String(localized: "Queued")
+            label.stringValue = "排队中"
             label.textColor = .secondaryLabelColor
         case let .running(step, _):
             label.stringValue = step
             label.textColor = .controlAccentColor
         case let .skipped(reason):
-            label.stringValue = String(localized: "Skipped: \(reason)")
+            label.stringValue = "已跳过：\(reason)"
             label.textColor = .systemOrange
         case let .succeeded(detail):
-            label.stringValue = detail.map { String(localized: "Installed (\($0))") } ?? String(localized: "Installed")
+            label.stringValue = detail.map { "已安装（\($0)）" } ?? "已安装"
             label.textColor = .systemGreen
         case let .failed(message):
-            label.stringValue = String(localized: "Failed: \(message)")
+            label.stringValue = "失败：\(message)"
             label.textColor = .systemRed
         }
     }
 
     private func refreshControls() {
-        pathLabel.stringValue = ipaURL?.lastPathComponent ?? String(localized: "No IPA selected")
+        pathLabel.stringValue = ipaURL?.lastPathComponent ?? "尚未选择 IPA 文件"
         pathLabel.textColor = ipaURL == nil ? .secondaryLabelColor : .labelColor
         chooseButton.isEnabled = !isExecuting
         launchCheck.isEnabled = !isExecuting

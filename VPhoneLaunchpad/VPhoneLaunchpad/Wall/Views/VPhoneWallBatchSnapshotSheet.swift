@@ -11,15 +11,15 @@ final class VPhoneWallBatchSnapshotSheet: VPhoneSheetController {
     private let targets: [Path]
 
     private let modeControl = NSSegmentedControl(labels: [
-        String(localized: "Common Snapshot"),
-        String(localized: "Latest Per Machine"),
+        "共同快照",
+        "各机最新快照",
     ], trackingMode: .selectOne, target: nil, action: nil)
     private let snapshotPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let restartCheck = VPhoneCheckbox(String(localized: "Restart in Device Wall after revert"))
+    private let restartCheck = VPhoneCheckbox("复位完成后自动在设备墙重启")
     private let statusStack = VPhoneStackView.vertical(spacing: 6, [])
-    private let revertButton = VPhoneButton(String(localized: "Revert"), look: .prominent)
-    private let retryButton = VPhoneButton(String(localized: "Retry Failed"))
-    private let closeButton = VPhoneButton(String(localized: "Done"))
+    private let revertButton = VPhoneButton("开始复位", look: .prominent)
+    private let retryButton = VPhoneButton("重试失败项")
+    private let closeButton = VPhoneButton("完成")
 
     private var rowLabels: [Path: NSTextField] = [:]
     private var inventory: VPhoneWallBatchCoordinator.SnapshotInventory?
@@ -29,7 +29,7 @@ final class VPhoneWallBatchSnapshotSheet: VPhoneSheetController {
     init(wall: VPhoneWallSessionStore, targets: [Path]) {
         self.wall = wall
         self.targets = targets
-        super.init(title: String(localized: "Batch Revert Snapshots (\(targets.count))"), width: 540)
+        super.init(title: "批量快照复位（\(targets.count) 台）", width: 540)
     }
 
     override func viewDidLoad() {
@@ -46,7 +46,7 @@ final class VPhoneWallBatchSnapshotSheet: VPhoneSheetController {
             let name = NSTextField(labelWithString: target.name)
             name.font = .systemFont(ofSize: 12, weight: .medium)
             name.width(140)
-            let state = NSTextField(labelWithString: String(localized: "Scanning snapshots…"))
+            let state = NSTextField(labelWithString: "正在扫描快照…")
             state.font = .systemFont(ofSize: 11)
             state.textColor = .secondaryLabelColor
             state.lineBreakMode = .byTruncatingTail
@@ -90,7 +90,7 @@ final class VPhoneWallBatchSnapshotSheet: VPhoneSheetController {
             self.inventory = inv
             self.snapshotPopup.removeAllItems()
             if inv.commonNames.isEmpty {
-                self.snapshotPopup.addItem(withTitle: String(localized: "No common snapshot"))
+                self.snapshotPopup.addItem(withTitle: "无共同快照")
                 self.modeControl.selectedSegment = 1
             } else {
                 for name in inv.commonNames {
@@ -100,13 +100,13 @@ final class VPhoneWallBatchSnapshotSheet: VPhoneSheetController {
             for target in self.targets {
                 let count = inv.snapshotsByMachine[target]?.count ?? 0
                 if let err = inv.errors[target] {
-                    self.rowLabels[target]?.stringValue = String(localized: "Error: \(err)")
+                    self.rowLabels[target]?.stringValue = "扫描失败：\(err)"
                     self.rowLabels[target]?.textColor = .systemRed
                 } else if count == 0 {
-                    self.rowLabels[target]?.stringValue = String(localized: "No snapshots (will skip)")
+                    self.rowLabels[target]?.stringValue = "无可用快照（将跳过）"
                     self.rowLabels[target]?.textColor = .systemOrange
                 } else {
-                    self.rowLabels[target]?.stringValue = String(localized: "\(count) snapshots available")
+                    self.rowLabels[target]?.stringValue = "共有 \(count) 个可用快照"
                     self.rowLabels[target]?.textColor = .secondaryLabelColor
                 }
             }
@@ -170,19 +170,19 @@ final class VPhoneWallBatchSnapshotSheet: VPhoneSheetController {
         guard let label = rowLabels[item.id] else { return }
         switch item.state {
         case .pending:
-            label.stringValue = String(localized: "Waiting")
+            label.stringValue = "等待中"
             label.textColor = .secondaryLabelColor
         case let .running(step, _):
             label.stringValue = step
             label.textColor = .controlAccentColor
         case let .skipped(reason):
-            label.stringValue = String(localized: "Skipped: \(reason)")
+            label.stringValue = "已跳过：\(reason)"
             label.textColor = .systemOrange
         case let .succeeded(detail):
-            label.stringValue = detail.map { String(localized: "Reverted to \($0)") } ?? String(localized: "Reverted")
+            label.stringValue = detail.map { "已复位至 \($0)" } ?? "已完成复位"
             label.textColor = .systemGreen
         case let .failed(message):
-            label.stringValue = String(localized: "Failed: \(message)")
+            label.stringValue = "失败：\(message)"
             label.textColor = .systemRed
         }
     }

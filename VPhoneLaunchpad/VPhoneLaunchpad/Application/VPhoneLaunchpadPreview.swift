@@ -50,6 +50,32 @@
             _ = model.history.record(commands.last!)
 
             try? await Task.sleep(for: .seconds(1))
+            if ProcessInfo.processInfo.environment["VPHONE_LAUNCHPAD_WALL_PREVIEW_ONLY"] == "1" {
+                model.helper.applyPreview(.ready("1"))
+                model.host.applyPreview(blocked: false)
+                model.bundles.applyPreview(installing: false)
+                model.wall.viewMode = .wall
+                if let window = mainWindow {
+                    window.setContentSize(NSSize(width: 1080, height: 680))
+                    window.center()
+                }
+                for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                    NSApp.appearance = NSAppearance(named: appearance)
+                    if let window = mainWindow {
+                        window.appearance = NSAppearance(named: appearance)
+                    }
+                    await shot("wall-active", suffix)
+                }
+                // Also capture stopped-only empty canvas state (matching RicoRunner's empty state)
+                model.machines.applyPreviewAllStopped()
+                NSApp.appearance = NSAppearance(named: .aqua)
+                if let window = mainWindow {
+                    window.appearance = NSAppearance(named: .aqua)
+                }
+                await shot("wall-empty", "light")
+                NSApp.terminate(nil)
+                return
+            }
             if let window = mainWindow {
                 window.setContentSize(NSSize(width: 980, height: 700))
                 window.center()

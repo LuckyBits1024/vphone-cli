@@ -145,6 +145,12 @@ final class VPhoneLaunchpadMachineLibrary {
         launched[machine]
     }
 
+    /// PIDs of live VM processes (`vphone-hv` / `vphone-vm`) currently holding
+    /// this machine's disk image, as seen by the latest `lsof` scan.
+    func runningPIDs(of machine: Path) -> [pid_t] {
+        diskHolders[machine, default: []].filter(\.runsMachine).map(\.pid)
+    }
+
     /// The creation of a machine, or the one building a template in it.
     func creation(for machine: Path) -> VPhoneLaunchpadCreationPipeline? {
         creations[machine] ?? creations.values.first { $0.buildMachine == machine }
@@ -1738,6 +1744,14 @@ final class VPhoneLaunchpadMachineLibrary {
         /// The mock list with more machines, all of them stopped.
         func applyPreview(adding more: [VPhoneLaunchpadMachine]) {
             machines += more
+        }
+
+        /// Stops every mock machine for empty-canvas Device Wall snapshots.
+        func applyPreviewAllStopped() {
+            diskHolders = [:]
+            creations = [:]
+            activities = [:]
+            panicked = []
         }
 
         /// The mock list without one machine, as a refresh leaves it after
