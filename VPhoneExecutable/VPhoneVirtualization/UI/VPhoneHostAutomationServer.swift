@@ -147,6 +147,32 @@ class VPhoneHostAutomationServer {
     /// `swipe` route directly to vphoned's native human gesture engine unless
     /// a request explicitly passes `"profile":"linear"`.
     var humanInputEnabled: Bool = false
+    /// Whether `humanInputEnabled` has been synced from the currently connected
+    /// guest's `input.human_profile` (or updated via a host command).
+    var humanProfileSynced: Bool = false
+
+    func guestDidDisconnect() {
+        humanProfileSynced = false
+        humanInputEnabled = false
+    }
+
+    func syncHumanProfileFromGuest() async {
+        _ = await resolveHumanInputEnabled(force: true)
+    }
+
+    private func resolveHumanInputEnabled(force: Bool = false) async -> Bool {
+        if !force, humanProfileSynced { return humanInputEnabled }
+        guard let control, control.isConnected,
+              control.guestCapabilities.contains("human_input")
+        else { return humanInputEnabled }
+        if let result = try? await control.rpcAfterQueuedInput("input.human_profile", params: [:]),
+           let enabled = result["enabled"] as? Bool
+        {
+            humanInputEnabled = enabled
+            humanProfileSynced = true
+        }
+        return humanInputEnabled
+    }
 
     /// Compact screenshot scale factor (1/3 = 430x932).
     static let compactScale = 3
@@ -251,7 +277,14 @@ class VPhoneHostAutomationServer {
             || (requestedProfile != nil && requestedProfile != "linear")
             || options["hold_ms"] != nil || options["imu"] != nil
             || options["jitter"] != nil || options["pace"] != nil || options["seed"] != nil
-        let useGuestHuman = explicitHuman || (humanInputEnabled && requestedProfile != "linear")
+        let useGuestHuman: Bool
+        if explicitHuman {
+            useGuestHuman = true
+        } else if requestedProfile == "linear" {
+            useGuestHuman = false
+        } else {
+            useGuestHuman = await resolveHumanInputEnabled()
+        }
         if useGuestHuman, let control, control.isConnected {
             let point = normalizedPoint(pixelX: panelPoint.x, pixelY: panelPoint.y, panel: geometry.panel)
             var params: [String: Any] = ["x": point.x, "y": point.y, "normalized": true]
@@ -295,7 +328,14 @@ class VPhoneHostAutomationServer {
             || options["handedness"] != nil || options["sample_hz"] != nil
             || options["imu"] != nil || options["jitter"] != nil
             || options["edge"] != nil || options["pace"] != nil || options["seed"] != nil
-        let useGuestHuman = explicitHuman || (humanInputEnabled && requestedProfile != "linear")
+        let useGuestHuman: Bool
+        if explicitHuman {
+            useGuestHuman = true
+        } else if requestedProfile == "linear" {
+            useGuestHuman = false
+        } else {
+            useGuestHuman = await resolveHumanInputEnabled()
+        }
         let useGuestHeadlessNative = windowedView == nil
             && (control?.guestCapabilities.contains("human_input") == true)
         if (useGuestHuman || useGuestHeadlessNative), let control, control.isConnected {

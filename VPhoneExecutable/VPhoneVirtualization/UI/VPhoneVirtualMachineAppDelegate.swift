@@ -460,11 +460,17 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 }
                 developerTunnel?.guestDidConnect()
                 self?.connectBluetooth()
+                if caps.contains("human_input") {
+                    Task { @MainActor [weak self] in
+                        await self?.hostAutomationServer?.syncHumanProfileFromGuest()
+                    }
+                }
                 Task { @MainActor [weak self] in
                     await self?.installPackageIfRequested(caps: caps)
                 }
             }
             control.onDisconnect = { [weak self, weak mc, weak wc, weak provider = locationProvider, weak timeZoneSync, weak clockSync, weak hostAudioLatencySync] in
+                self?.hostAutomationServer?.guestDidDisconnect()
                 wc?.guestConnectionChanged(connected: false)
                 // A captured mouse drives a pointer that is gone; the Mac's
                 // cursor comes back instead of staying hidden and held.
@@ -515,11 +521,17 @@ class VPhoneVirtualMachineAppDelegate: NSObject, NSApplicationDelegate {
                 }
                 developerTunnel?.guestDidConnect()
                 self?.connectBluetooth()
+                if caps.contains("human_input") {
+                    Task { @MainActor [weak self] in
+                        await self?.hostAutomationServer?.syncHumanProfileFromGuest()
+                    }
+                }
                 Task { @MainActor [weak self] in
                     await self?.installPackageIfRequested(caps: caps)
                 }
             }
             control.onDisconnect = { [weak self, weak provider = locationProvider, weak timeZoneSync, weak clockSync, weak hostAudioLatencySync] in
+                self?.hostAutomationServer?.guestDidDisconnect()
                 provider?.stopReplay()
                 provider?.stopForwarding()
                 timeZoneSync?.stop()

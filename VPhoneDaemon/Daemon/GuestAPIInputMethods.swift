@@ -123,7 +123,7 @@ enum InputMethod: String, GuestMethod {
                        .optional("min_interval_ms", .number, "Minimum inter-action pacing interval in milliseconds", min: 0, max: 30000),
                        .optional("max_interval_ms", .number, "Maximum inter-action pacing interval in milliseconds", min: 0, max: 60000),
                        .optional("pause_probability", .number, "Probability of a longer reading pause between actions, 0 to 0.5", min: 0, max: 0.5),
-                       summary: "Read or configure default human-like touch kinematics, IMU coupling and inter-action pacing.",
+                       summary: "Read or set persisted human touch kinematics, IMU coupling and pacing (default on for iOS/iPadOS).",
                        result: [.required("base_pitch", .number),
                                 .required("base_roll", .number),
                                 .required("base_yaw", .number),
@@ -204,6 +204,11 @@ enum InterfaceMethod: String, GuestMethod {
                        .optional("role", .string, "Role filter: control for clickable, element for any, or an exact role such as button"),
                        .optional("match", .string, "How text is compared, ignoring case", values: ["contains", "exact"], default: "contains"),
                        .optional("index", .integer, "Which match to use when several elements match, from 0", default: 0, min: 0),
+                       .optional("profile", .string, "Tap style: linear or human (defaults to input.human_profile enabled state)", values: ["linear", "human"]),
+                       .optional("imu", .boolean, "Couple transient handheld IMU impulse during human tap"),
+                       .optional("jitter", .number, "Spatial dispersion and drift scale factor, 0 to 2", min: 0, max: 2),
+                       .optional("pace", .boolean, "Apply randomized inter-action pacing delay before tapping"),
+                       .optional("seed", .integer, "Optional PRNG seed for reproducible human gesture replay"),
                        summary: "Find an on-screen element by text or identifier, optionally narrowed by role, and tap it.", result: [.required("element", .object), .required("tapped", .boolean)])
         case .uiWait, .uiWaitGone:
             MethodSpec(.optional("text", .string, "Text in the element label, identifier or value; ignored if identifier is set; one of the two is required"),

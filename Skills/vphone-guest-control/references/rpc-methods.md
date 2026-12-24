@@ -65,9 +65,16 @@ Names only; params come from `methods.list`. Prefer `ui.*` to coordinates.
 - **Device, screen:** `device.*` (`device.info` first), `screen.screenshot`
   (the reply gives `point_width`, `point_height`, `coordinate_scale`),
   `screen.unlock`, `display.*`, `audio.*`.
-- **Input:** `input.*`. `input.type` types key by key; `input.paste` and
+- **Input:** `input.*`. `input.human_profile` configures persisted human-like
+  touch kinematics, IMU coupling, continuous handheld idle IMU and pacing
+  (enabled by default on iOS/iPadOS with `idle_imu: true`, `pacing: false`).
+  When enabled, `input.tap`, `input.double_tap`, `input.long_press`,
+  `input.swipe`, `input.drag`, `input.type` and `ui.tap_element` use the human
+  engine automatically (override per call with `"profile":"linear"`, `"human"`,
+  `"flick"` or `"drag"`). `input.type` types key by key; `input.paste` and
   `clipboard.set` go through the pasteboard, faster for long or non-ASCII text.
-- **UI:** `ui.describe` (cheapest), `tree`, `element_at`, `tap_element`, `wait`,
+- **UI:** `ui.describe` (cheapest), `tree`, `element_at`, `tap_element`
+  (follows `input.human_profile`, optional `"profile":"linear"|"human"`), `wait`,
   `wait_gone`, `ocr`, `element.activate`, `element.focus`, `element.set_value`,
   `element.attributes`. Selector keys: `text`, `identifier`, `role`, `match`,
   `index`; `element.*` also takes `path` (child indexes in a nested `tree`).

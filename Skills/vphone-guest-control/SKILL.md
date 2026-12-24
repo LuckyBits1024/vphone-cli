@@ -54,6 +54,26 @@ install them as in [rpc-methods](references/rpc-methods.md#installing-an-app).
    The guest is a real device with timing, so a command that returned `ok` has
    not necessarily produced the visible result.
 
+## Human-like input
+
+On iOS and iPadOS guests with `human_input`, human-like touch kinematics, rich
+HID contact fields, gesture-coupled IMU and continuous handheld idle IMU
+(`idle_imu: true`, `pacing: false`) are **enabled by default** and persisted
+across reboots (`/private/var/db/vphoned/human-input.json`). Ordinary `tap`,
+`swipe`, `double_tap`, `long_press`, `drag`, `type` and `ui.tap_element` calls
+(via `vphone.sock` or `guest rpc`) use the human engine automatically:
+
+- **Scrolls and feeds:** pass `"profile":"flick"` (and omit `ms` / `seconds`
+  for Fitts's Law timing) to preserve natural release momentum; use
+  `"profile":"drag"` for sliders, pull-to-refresh or precise drags.
+- **Multi-step rhythm:** enable randomized inter-action pauses with
+  `guest send <name> '{"t":"human_profile","pacing":true}'` (or `"pace":true`
+  per call).
+- **Exact linear / deterministic input:** pass `"profile":"linear"` on a call,
+  or toggle globally with `{"t":"human_profile","enabled":false}` (persisted).
+  See [references/guest-socket.md](references/guest-socket.md) and
+  [references/rpc-methods.md](references/rpc-methods.md).
+
 ## Output and errors
 
 - Progress lines go to **stderr** as they arrive. The result is **one JSON

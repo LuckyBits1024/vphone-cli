@@ -253,6 +253,41 @@ enum HumanInputTests {
         expect(lrPlan[0].rollDelta < 0 && lrPlan[1].rollDelta > 0, "left/right QWERTY keys produce opposite roll torque")
         expect(lrPlan[0].accelZ < -0.01 && lrPlan[1].accelZ < -0.01, "typing keys emit crisp downward Z-impulse")
 
+        // 10. Profile persistence: default-on on iOS boot, atomic save on write, no write on read, corrupt fallback.
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vphone-human-profile-test-\(UUID().uuidString)", isDirectory: true)
+        let profileURL = tempDir.appendingPathComponent("human-input.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let persistedStore = GuestHumanProfileStore(storageURL: profileURL)
+        let bootedDefault = persistedStore.loadPersisted(defaultEnabled: true)
+        expect(bootedDefault.enabled && bootedDefault.idleIMU && bootedDefault.imu && !bootedDefault.pacing,
+               "iOS startup default enables human input + idle IMU without pacing")
+        expect(!FileManager.default.fileExists(atPath: profileURL.path), "startup default does not touch disk until mutated")
+        do {
+            _ = try persistedStore.update(from: [:])
+            expect(!FileManager.default.fileExists(atPath: profileURL.path), "read-only update does not write disk")
+            let saved = try persistedStore.update(from: [
+                "enabled": false, "handedness": "left", "base_pitch": 44.5, "pacing": true,
+            ])
+            expect(!saved.enabled && saved.handedness == .left && saved.basePitch == 44.5 && saved.pacing,
+                   "mutating update returns persisted values")
+            expect(FileManager.default.fileExists(atPath: profileURL.path), "mutating update persists JSON to disk")
+        } catch {
+            expect(false, "persisted store update failed: \(error)")
+        }
+        let reloadedStore = GuestHumanProfileStore(storageURL: profileURL)
+        let reloaded = reloadedStore.loadPersisted(defaultEnabled: true)
+        expect(!reloaded.enabled && reloaded.handedness == .left && reloaded.basePitch == 44.5 && reloaded.pacing,
+               "fresh store restores persisted settings over startup default")
+
+        // Corrupt JSON on disk falls back gracefully to defaultEnabled.
+        try? Data("{not-valid-json".utf8).write(to: profileURL, options: .atomic)
+        let fallbackStore = GuestHumanProfileStore(storageURL: profileURL)
+        let fallback = fallbackStore.loadPersisted(defaultEnabled: true)
+        expect(fallback.enabled && fallback.handedness == .right && fallback.basePitch == 52.0,
+               "corrupt persisted file falls back cleanly to defaults")
+
         print("Human input tests: \(checks) checks, \(failures) failures")
         exit(failures == 0 ? 0 : 1)
     }

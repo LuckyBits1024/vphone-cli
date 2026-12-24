@@ -106,11 +106,25 @@ struct GuestSplitMix64: RandomNumberGenerator, Sendable {
 // MARK: - Profile Store & Macro-Rhythm Pacer
 
 final class GuestHumanProfileStore: @unchecked Sendable {
-    static let shared = GuestHumanProfileStore()
+    static let defaultStorageURL = URL(fileURLWithPath: "/private/var/db/vphoned/human-input.json")
+    static let shared = GuestHumanProfileStore(storageURL: defaultStorageURL, persistImmediately: false)
+
+    private static let knownKeys: Set<String> = [
+        "enabled", "swipe_profile", "handedness", "sample_hz",
+        "imu", "idle_imu", "base_roll", "base_pitch", "base_yaw",
+        "jitter", "pacing", "min_interval_ms", "max_interval_ms", "pause_probability",
+    ]
 
     private let lock = NSLock()
+    private let storageURL: URL?
+    private var persistenceArmed: Bool
     private var state = GuestHumanProfileState()
     private var lastActionUptime: Double?
+
+    init(storageURL: URL? = nil, persistImmediately: Bool = true) {
+        self.storageURL = storageURL
+        self.persistenceArmed = storageURL != nil && persistImmediately
+    }
 
     func snapshot() -> GuestHumanProfileState {
         lock.lock()
@@ -125,11 +139,70 @@ final class GuestHumanProfileStore: @unchecked Sendable {
         lastActionUptime = nil
     }
 
-    /// Update any subset of fields present in `params`, returning the updated state.
-    func update(from params: [String: Any]) throws -> GuestHumanProfileState {
+    /// Load persisted preferences if present, otherwise initialize with `defaultEnabled`.
+    /// Intended for daemon startup on the guest before serving requests.
+    @discardableResult
+    func loadPersisted(defaultEnabled: Bool) -> GuestHumanProfileState {
         lock.lock()
         defer { lock.unlock() }
-        var next = state
+        persistenceArmed = storageURL != nil
+        var base = GuestHumanProfileState()
+        base.enabled = defaultEnabled
+        if let storageURL,
+           let data = try? Data(contentsOf: storageURL),
+           let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let restored = try? Self.validatedState(applying: raw, to: base)
+        {
+            state = restored
+            return restored
+        }
+        state = base
+        return base
+    }
+
+    /// Update any subset of fields present in `params`, persisting when mutated,
+    /// and return the updated state.
+    func update(from params: [String: Any]) throws -> GuestHumanProfileState {
+        let updated: GuestHumanProfileState
+        let shouldPersist: Bool
+        do {
+            lock.lock()
+            defer { lock.unlock() }
+            let next = try Self.validatedState(applying: params, to: state)
+            let mutated = params.keys.contains(where: Self.knownKeys.contains)
+            if mutated {
+                state = next
+            }
+            shouldPersist = mutated && persistenceArmed
+            updated = state
+        }
+        if shouldPersist {
+            persist(updated)
+        }
+        return updated
+    }
+
+    private func persist(_ snapshot: GuestHumanProfileState) {
+        guard let storageURL else { return }
+        do {
+            let directory = storageURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let data = try JSONSerialization.data(
+                withJSONObject: snapshot.dictionary,
+                options: [.prettyPrinted, .sortedKeys],
+            )
+            try data.write(to: storageURL, options: .atomic)
+        } catch {
+            NSLog("vphoned: could not persist human input profile to %@: %@",
+                  storageURL.path, String(describing: error))
+        }
+    }
+
+    private static func validatedState(
+        applying params: [String: Any],
+        to current: GuestHumanProfileState,
+    ) throws -> GuestHumanProfileState {
+        var next = current
 
         if let raw = params["enabled"] {
             next.enabled = try Self.parseBool(raw, key: "enabled")
@@ -215,7 +288,6 @@ final class GuestHumanProfileStore: @unchecked Sendable {
             next.pauseProbability = prob
         }
 
-        state = next
         return next
     }
 

@@ -325,5 +325,42 @@ func semanticGeometryTests() throws {
     precondition(PointInputWitness.points.isEmpty && !icli_interface_geometry_current(nil))
     try singleDisplayTests()
     resetSemanticInput()
+
+    // Human profile routes `ui.tap_element` through native rich HID playback with verified scene geometry,
+    // while `"profile":"linear"` explicitly opts back into the raw Icli tap path.
+    defer {
+        GuestHumanProfileStore.shared.reset()
+        NativeTouchWitness.playedBatches = []
+    }
+    _ = try GuestHumanProfileStore.shared.update(from: ["enabled": true, "imu": true, "jitter": 0.4])
+    NativeTouchWitness.playedBatches = []
+    PointInputWitness.points = []
+    let humanTap = try GuestMethodArea.dispatch(
+        [.make(InterfaceMethod.self, GuestAPI.executeInterface)],
+        method: "ui.tap_element",
+        params: ["identifier": "reader-controls", "seed": 77],
+        observer: { nil },
+    )
+    precondition(humanTap["tapped"] as? Bool == true)
+    precondition(PointInputWitness.points.isEmpty, "human ui.tap_element must bypass linear Icli tap")
+    precondition(NativeTouchWitness.playedBatches.count == 1 && NativeTouchWitness.lastCoupledIMU)
+    let batch = NativeTouchWitness.playedBatches[0]
+    let touchFrames = batch.filter { $0.phase >= 0 }
+    precondition(touchFrames.count >= 3 && touchFrames.first?.phase == 0 && touchFrames.last?.phase == 3)
+    precondition(batch.contains(where: { $0.phase == -1 }), "human ui.tap_element includes IMU tail")
+    // Landscape-left (951x669 -> ref 669x951): (587, 48) maps near (48/669, 364/951).
+    precondition(abs(touchFrames[0].x - 48.0 / 669.0) < 0.02 && abs(touchFrames[0].y - 364.0 / 951.0) < 0.02,
+                 "human ui.tap_element landed outside verified scene target")
+
+    let linearOverride = try GuestMethodArea.dispatch(
+        [.make(InterfaceMethod.self, GuestAPI.executeInterface)],
+        method: "ui.tap_element",
+        params: ["identifier": "reader-controls", "profile": "linear"],
+        observer: { nil },
+    )
+    precondition(linearOverride["tapped"] as? Bool == true && PointInputWitness.points.count == 1)
+    GuestHumanProfileStore.shared.reset()
+    NativeTouchWitness.playedBatches = []
+    resetSemanticInput()
     print("Semantic handlers bind AX clipping and HID input to one verified foreground scene and display")
 }

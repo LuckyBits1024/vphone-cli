@@ -27,6 +27,13 @@ if iPhoneStartup {
     // its very first answer.
     GuestMobileGestaltCache.dropIfStaleOnStartup()
 }
+let initialHumanProfile = GuestHumanProfileStore.shared.loadPersisted(defaultEnabled: GuestRuntimePlatform.isIOS)
+if GuestRuntimePlatform.isIOS {
+    NSLog("vphoned: human input profile loaded (enabled=%@, idle_imu=%@, pitch=%.1f)",
+          initialHumanProfile.enabled ? "true" : "false",
+          initialHumanProfile.idleIMU ? "true" : "false",
+          initialHumanProfile.basePitch)
+}
 GuestProcessSpool.shared.sweepAll()
 
 let group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
@@ -142,6 +149,9 @@ do {
         // Before the iOS 16 lab's own registration: the first one wins.
         if GuestRuntimePlatform.registersTouchscreen {
             vp_touchscreen_start()
+        }
+        if GuestRuntimePlatform.isIOS {
+            GuestAPI.applyIdleIMUFromProfile()
         }
         if iPhoneStartup {
             vp_keyboard_start()

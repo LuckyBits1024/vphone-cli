@@ -198,14 +198,32 @@ extension GuestAPI {
         return hits.indices.contains(selector.index) ? hits[selector.index] : nil
     }
 
-    static func tapSemanticElement(_ selector: ElementSelector) throws -> [String: Any] {
+    static func tapSemanticElement(_ selector: ElementSelector, options: [String: Any] = [:]) throws -> [String: Any] {
+        let tapOptions = try parseSemanticTapOptions(options)
         let (result, snapshot) = try readSemanticElements()
         guard let hit = try semanticSelection(result, selector: selector) else { throw IcliError.failed("element not found") }
         guard let x = semanticNumber(hit["x"]), let y = semanticNumber(hit["y"]) else { throw IcliError.failed("element has no tap point") }
         guard snapshot.sceneFrame.contains(CGPoint(x: x, y: y)) else {
             throw IcliError.unavailable("Accessibility activation point is outside the verified foreground scene")
         }
-        _ = try withInterfaceGeometry(snapshot.geometry) { try tap(x: x, y: y) }
+        if tapOptions.profile == .human {
+            try performSemanticHumanTap(
+                x: x,
+                y: y,
+                geometry: GuestDigitizerGeometry(
+                    width: snapshot.geometry.width,
+                    height: snapshot.geometry.height,
+                    referenceWidth: snapshot.geometry.referenceWidth,
+                    referenceHeight: snapshot.geometry.referenceHeight,
+                    orientation: Int(snapshot.geometry.orientation),
+                ),
+                elementWidth: semanticNumber(hit["width"]),
+                elementHeight: semanticNumber(hit["height"]),
+                options: tapOptions,
+            )
+        } else {
+            _ = try withInterfaceGeometry(snapshot.geometry) { try tap(x: x, y: y) }
+        }
         return ["tapped": true, "element": hit]
     }
 

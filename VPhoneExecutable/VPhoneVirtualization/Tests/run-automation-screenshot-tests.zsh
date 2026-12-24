@@ -15,7 +15,7 @@ mkdir -p "$out"
     awk '/^    func saveScreenshot\(/ { copying=1 } copying; copying && /^    }$/ { copying=0 }' "$recorder"
     print '}'
     print 'extension FixtureServer {'
-    awk '/^    private (struct (DisplaySource|JPEGScreenCapture)|enum LosslessCaptureOutcome|func (automationInputGeometry|tap|swipe|normalizedPoint|screenshotReply|screenDescriptor|standardDisplaySource|displayModeBounds|losslessScreenshot|automationScreenshotCapture|compactJPEG)\()|^    private nonisolated static func reply\(/ { copying=1 } copying; copying && /^    }$/ { copying=0 }' "$server"
+    awk '/^    private (struct (DisplaySource|JPEGScreenCapture)|enum LosslessCaptureOutcome|func (automationInputGeometry|resolveHumanInputEnabled|tap|swipe|normalizedPoint|screenshotReply|screenDescriptor|standardDisplaySource|displayModeBounds|losslessScreenshot|automationScreenshotCapture|compactJPEG)\()|^    private nonisolated static func reply\(/ { copying=1 } copying; copying && /^    }$/ { copying=0 }' "$server"
     print '}'
     print 'extension FixtureServer {'
     print '    func handle(_ json: [String: Any]) async -> Data {'

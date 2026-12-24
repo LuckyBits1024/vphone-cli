@@ -50,6 +50,7 @@ import ImageIO
     var metrics: [String: Any] = [:]
     var isConnected = true
     var guestCapabilities: Set<String> = []
+    var guestHumanProfileEnabled = false
     var jpegData: Data
     var orientation = VPhoneDisplayOrientation.portrait
     var onScreenshotJPEG: (() -> Void)?
@@ -64,6 +65,9 @@ import ImageIO
         case "display.orientation": return ["degrees": orientation.rawValue]
         case "display.metrics": return metrics
         case "display.modes": return modes
+        case "input.human_profile":
+            recordedRPCs.append((method, params))
+            return ["enabled": guestHumanProfileEnabled]
         case "input.tap", "input.swipe":
             recordedRPCs.append((method, params))
             return [:]
@@ -96,6 +100,7 @@ import ImageIO
     let screenWidth: Int
     let screenHeight: Int
     var humanInputEnabled = false
+    var humanProfileSynced = false
     let control: FixtureControl?
     var windowedView: FixtureView?
     var virtualMachine: FixtureVirtualMachine?

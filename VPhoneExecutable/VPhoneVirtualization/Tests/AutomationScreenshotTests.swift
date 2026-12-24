@@ -487,11 +487,32 @@
             precondition(control.recordedRPCs[1].params["profile"] as? String == "human")
         }
         server.humanInputEnabled = true
+        server.humanProfileSynced = true
         control.recordedRPCs = []
         let defaultHumanSwipe = await response(["t": "swipe", "x1": 100.0, "y1": 200.0, "x2": 1400.0, "y2": 600.0])
         precondition(defaultHumanSwipe["ok"] as? Bool == true && control.recordedRPCs.count == 1)
         precondition(control.recordedRPCs[0].method == "input.swipe")
+
+        // Auto-sync from guest default-on human_profile when host has not synced yet.
         server.humanInputEnabled = false
+        server.humanProfileSynced = false
+        control.guestCapabilities = ["human_input"]
+        control.guestHumanProfileEnabled = true
+        control.recordedRPCs = []
+        let autoSyncedTap = await response(["t": "tap", "x": 100.0, "y": 200.0])
+        precondition(autoSyncedTap["ok"] as? Bool == true && server.humanProfileSynced && server.humanInputEnabled)
+        precondition(control.recordedRPCs.map(\.method) == ["input.human_profile", "input.tap"])
+        let secondAutoSyncedSwipe = await response(["t": "swipe", "x1": 100.0, "y1": 200.0, "x2": 1400.0, "y2": 600.0])
+        precondition(secondAutoSyncedSwipe["ok"] as? Bool == true)
+        precondition(control.recordedRPCs.map(\.method) == ["input.human_profile", "input.tap", "input.swipe"],
+                     "second gesture must reuse cached humanProfileSynced without re-querying")
+        let explicitLinearTap = await response(["t": "tap", "x": 100.0, "y": 200.0, "profile": "linear"])
+        precondition(explicitLinearTap["ok"] as? Bool == true && control.recordedRPCs.count == 3,
+                     "explicit linear profile must bypass guest human tap")
+        control.guestCapabilities = []
+        control.guestHumanProfileEnabled = false
+        server.humanInputEnabled = false
+        server.humanProfileSynced = false
         server.windowedView = nil
 
         // 10. Input validation and disconnected guest errors.

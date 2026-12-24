@@ -29,7 +29,7 @@ not there yet.
 | `{"t":"screenshot","path":"/abs/shot.png"}` | Full-resolution capture to `path` (PNG or JPEG by `format` or extension; Desktop if `path` is omitted; `"save":false` skips writing a file; conflicting `format`/extension fails). Saved files are written atomically |
 | `{"t":"tap","x":645,"y":1398}` | Tap (optional `"profile":"human"`, `"hold_ms"`, `"imu"`, `"jitter"`, `"pace"`, `"seed"`) |
 | `{"t":"swipe","x1":645,"y1":2600,"x2":645,"y2":1400,"ms":300}` | Swipe; `ms` defaults to 300 in linear mode, or Fitts's Law when `"profile":"human"|"flick"|"drag"` is set (optional `"handedness"`, `"sample_hz"`, `"imu"`, `"jitter"`, `"edge"`, `"pace"`, `"seed"`) |
-| `{"t":"human_profile","enabled":true,"swipe_profile":"flick","imu":true,"idle_imu":true,"pacing":true}` | Read or configure default guest human-input kinematics, continuous handheld idle IMU baseline/micro-noise, IMU gesture coupling and inter-action pacing; when enabled, `tap`, `swipe`, `double_tap`, `long_press`, `drag` and `type` use the human engine |
+| `{"t":"human_profile","enabled":true,"swipe_profile":"flick","imu":true,"idle_imu":true,"pacing":false}` | Read or configure persisted guest human-input kinematics, continuous handheld idle IMU baseline/micro-noise, IMU gesture coupling and inter-action pacing (enabled by default on iOS/iPadOS with `idle_imu:true`, `pacing:false`, saved to `/private/var/db/vphoned/human-input.json`); when enabled, `tap`, `swipe`, `double_tap`, `long_press`, `drag`, `type` and `ui.tap_element` use the human engine automatically unless `"profile":"linear"` is passed |
 | `{"t":"key","name":"home"}` | `home`, `power`, `volup`, `voldown`, `side` (an Apple Watch's side button, consumer 0x95) are hardware HID keys. Any other name (`return`, `cmd+v`) goes to vphoned `input.key` |
 | `{"t":"type","text":"Hello"}` | Sets the **guest clipboard**; it does not type |
 | `{"t":"rpc","method":"<vphoned method>","params":{…}}` | Calls any vphoned method; see [rpc-methods](rpc-methods.md) |
@@ -141,4 +141,11 @@ paste for long or non-ASCII text.
   `vphone-launchpad-cli exec`) is unlocked by the host each time it starts.
 - **Open an app without hunting for its icon:** `apps.launch` with the bundle id.
 - **Scroll a list:** swipe from lower to upper y, e.g. 2600 → 1400 at x 645.
+  On guests with `human_input`, omit `ms` and pass `"profile":"flick"` for
+  natural inertial flicks, or `"profile":"drag"` for slow precise drags; pass
+  `"profile":"linear"` only when exact linear interpolation is needed.
+- **Adjust human input defaults:** `{"t":"human_profile"}` reads the active
+  persisted settings (default on for iOS/iPadOS with `idle_imu:true` and
+  `pacing:false`). Add `"pacing":true` for randomized delays between actions,
+  or `"enabled":false` / `"idle_imu":false` to turn it off across reboots.
 - **Retry on flaps:** see `guest not connected` in [troubleshooting](troubleshooting.md).

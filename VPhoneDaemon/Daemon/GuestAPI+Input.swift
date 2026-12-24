@@ -19,12 +19,7 @@ extension GuestAPI {
             return try pasteText(string(params, "text"))
         case .inputHumanProfile:
             let updated = try GuestHumanProfileStore.shared.update(from: params)
-            vp_hid_set_idle_imu(
-                updated.enabled && updated.imu && updated.idleIMU,
-                updated.baseRoll,
-                updated.basePitch,
-                updated.baseYaw,
-            )
+            applyIdleIMUFromProfile()
             return humanProfileResult(updated)
         case .inputTap:
             return try executeTap(params)
@@ -42,6 +37,80 @@ extension GuestAPI {
     }
 
     // MARK: - Human & Native Touch Execution
+
+    static func applyIdleIMUFromProfile() {
+        let state = GuestHumanProfileStore.shared.snapshot()
+        vp_hid_set_idle_imu(
+            state.enabled && state.imu && state.idleIMU,
+            state.baseRoll,
+            state.basePitch,
+            state.baseYaw,
+        )
+    }
+
+    struct SemanticHumanTapOptions {
+        let profile: GuestTapProfile
+        let coupleIMU: Bool
+        let jitterOverride: Double?
+        let paceOverride: Bool?
+        let seed: UInt64?
+    }
+
+    static func parseSemanticTapOptions(_ params: [String: Any]) throws -> SemanticHumanTapOptions {
+        let defaults = GuestHumanProfileStore.shared.snapshot()
+        let requestedProfile: GuestTapProfile
+        if let raw = optionalString(params, "profile") {
+            guard let parsed = GuestTapProfile(rawValue: raw) else {
+                throw GuestAPIError.invalidRequest("profile must be linear or human")
+            }
+            requestedProfile = parsed
+        } else {
+            requestedProfile = defaults.enabled ? .human : .linear
+        }
+        let coupleIMU = try optionalBoolParam(params, "imu") ?? defaults.imu
+        let jitterOverride = try optionalFiniteNumber(params, "jitter", min: 0, max: 2)
+        let paceOverride = try optionalBoolParam(params, "pace")
+        let seed = try optionalSeedParam(params, "seed")
+        return SemanticHumanTapOptions(
+            profile: requestedProfile,
+            coupleIMU: coupleIMU,
+            jitterOverride: jitterOverride,
+            paceOverride: paceOverride,
+            seed: seed,
+        )
+    }
+
+    static func performSemanticHumanTap(
+        x: Double,
+        y: Double,
+        geometry: GuestDigitizerGeometry,
+        elementWidth: Double?,
+        elementHeight: Double?,
+        options: SemanticHumanTapOptions,
+    ) throws {
+        let defaults = GuestHumanProfileStore.shared.snapshot()
+        try applyInterActionPacing(overrideEnabled: options.paceOverride, seed: options.seed)
+        let jitter: Double
+        if let explicit = options.jitterOverride {
+            jitter = explicit
+        } else if let w = elementWidth, let h = elementHeight, w > 0, h > 0 {
+            jitter = min(defaults.jitter, max(0.25, min(w, h) / 24.0))
+        } else {
+            jitter = defaults.jitter
+        }
+        let samples = GuestHumanInput.generateTap(
+            at: GuestHumanInput.Point(x: x, y: y),
+            bounds: geometry.bounds,
+            handedness: defaults.handedness,
+            sampleHz: defaults.sampleHz,
+            jitterScale: jitter,
+            coupleIMU: options.coupleIMU,
+            seed: options.seed,
+        )
+        let native = mapToNativeSamples(samples, geometry: geometry, normalizedInput: false)
+        try playNativeSamples(native, coupleIMU: options.coupleIMU)
+        GuestHumanProfileStore.shared.markActionCompleted(nowUptime: ProcessInfo.processInfo.systemUptime)
+    }
 
     static func humanProfileResult(_ state: GuestHumanProfileState) -> [String: Any] {
         [
@@ -951,7 +1020,7 @@ extension GuestAPI {
         case .uiElementAt:
             return try elementAtForeground(x: requiredNumber(params, "x"), y: requiredNumber(params, "y"))
         case .uiTapElement:
-            return try tapSemanticElement(selector(params))
+            return try tapSemanticElement(selector(params), options: params)
         case .uiWait, .uiWaitGone:
             // Checked here so the refusal names timeout_ms in milliseconds;
             // IcliKit's own check speaks in seconds.

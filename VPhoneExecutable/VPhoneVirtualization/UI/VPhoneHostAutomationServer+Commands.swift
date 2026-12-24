@@ -54,6 +54,7 @@ extension VPhoneHostAutomationServer {
                 }
                 if let enabled = result["enabled"] as? Bool {
                     humanInputEnabled = enabled
+                    humanProfileSynced = true
                 }
                 return Self.makeReply(ok: true, result: result)
 
@@ -73,6 +74,7 @@ extension VPhoneHostAutomationServer {
                 }
                 if method == "input.human_profile", let enabled = result["enabled"] as? Bool {
                     humanInputEnabled = enabled
+                    humanProfileSynced = true
                 }
                 let wantRPCScreen = json["screen"] as? Bool ?? false
                 let image = wantRPCScreen ? await settledCompactScreenshot(delayMs: screenDelay) : nil
