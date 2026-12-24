@@ -236,7 +236,20 @@ final class VPhoneLaunchpadHelperClient {
         keepArtifacts: Bool,
         onLine: @escaping @Sendable (String) -> Void,
     ) async throws -> Int32 {
-        try await runFirmware(machineName: machineName, libraryRoot: libraryRoot, onLine: onLine) { proxy, authorization, reply in
+        if !isConfigured {
+            var args = ["cfw", "install", machineName, "--library-root", libraryRoot, "--work-parent", "/private/var/tmp"]
+            if keepArtifacts {
+                args.append("--keep-artifacts")
+            }
+            return try await runLocalAdminFirmware(
+                bundleVersion: bundleVersion,
+                machineName: machineName,
+                libraryRoot: libraryRoot,
+                arguments: args,
+                onLine: onLine,
+            )
+        }
+        return try await runFirmware(machineName: machineName, libraryRoot: libraryRoot, onLine: onLine) { proxy, authorization, reply in
             proxy.installCustomFirmware(
                 authorization: authorization,
                 bundleVersion: bundleVersion,
@@ -256,7 +269,16 @@ final class VPhoneLaunchpadHelperClient {
         libraryRoot: String,
         onLine: @escaping @Sendable (String) -> Void,
     ) async throws -> Int32 {
-        try await runFirmware(machineName: machineName, libraryRoot: libraryRoot, onLine: onLine) { proxy, authorization, reply in
+        if !isConfigured {
+            return try await runLocalAdminFirmware(
+                bundleVersion: bundleVersion,
+                machineName: machineName,
+                libraryRoot: libraryRoot,
+                arguments: ["fw", "patch", machineName, "--library-root", libraryRoot, "--restore-image-only", "--work-parent", "/private/var/tmp"],
+                onLine: onLine,
+            )
+        }
+        return try await runFirmware(machineName: machineName, libraryRoot: libraryRoot, onLine: onLine) { proxy, authorization, reply in
             proxy.patchRestoreImage(
                 authorization: authorization,
                 bundleVersion: bundleVersion,
@@ -275,7 +297,16 @@ final class VPhoneLaunchpadHelperClient {
         libraryRoot: String,
         onLine: @escaping @Sendable (String) -> Void,
     ) async throws -> Int32 {
-        try await runFirmware(machineName: machineName, libraryRoot: libraryRoot, onLine: onLine) { proxy, authorization, reply in
+        if !isConfigured {
+            return try await runLocalAdminFirmware(
+                bundleVersion: bundleVersion,
+                machineName: machineName,
+                libraryRoot: libraryRoot,
+                arguments: ["fw", "kernelcache", machineName, "--library-root", libraryRoot, "--link-only", "--work-parent", "/private/var/tmp"],
+                onLine: onLine,
+            )
+        }
+        return try await runFirmware(machineName: machineName, libraryRoot: libraryRoot, onLine: onLine) { proxy, authorization, reply in
             proxy.linkKernelcache(
                 authorization: authorization,
                 bundleVersion: bundleVersion,
@@ -294,7 +325,16 @@ final class VPhoneLaunchpadHelperClient {
         libraryRoot: String,
         onLine: @escaping @Sendable (String) -> Void,
     ) async throws -> Int32 {
-        try await runFirmware(machineName: machineName, libraryRoot: libraryRoot, onLine: onLine) { proxy, authorization, reply in
+        if !isConfigured {
+            return try await runLocalAdminFirmware(
+                bundleVersion: bundleVersion,
+                machineName: machineName,
+                libraryRoot: libraryRoot,
+                arguments: ["cfw", "update-environment", machineName, "--library-root", libraryRoot, "--work-parent", "/private/var/tmp"],
+                onLine: onLine,
+            )
+        }
+        return try await runFirmware(machineName: machineName, libraryRoot: libraryRoot, onLine: onLine) { proxy, authorization, reply in
             proxy.updateGuestEnvironment(
                 authorization: authorization,
                 bundleVersion: bundleVersion,
@@ -313,7 +353,16 @@ final class VPhoneLaunchpadHelperClient {
         libraryRoot: String,
         onLine: @escaping @Sendable (String) -> Void,
     ) async throws -> Int32 {
-        try await runFirmware(machineName: machineName, libraryRoot: libraryRoot, onLine: onLine) { proxy, authorization, reply in
+        if !isConfigured {
+            return try await runLocalAdminFirmware(
+                bundleVersion: bundleVersion,
+                machineName: machineName,
+                libraryRoot: libraryRoot,
+                arguments: ["cfw", "update-kernel", machineName, "--library-root", libraryRoot, "--work-parent", "/private/var/tmp"],
+                onLine: onLine,
+            )
+        }
+        return try await runFirmware(machineName: machineName, libraryRoot: libraryRoot, onLine: onLine) { proxy, authorization, reply in
             proxy.updateKernel(
                 authorization: authorization,
                 bundleVersion: bundleVersion,
@@ -390,6 +439,116 @@ final class VPhoneLaunchpadHelperClient {
         } onCancel: {
             Task { @MainActor in self.cancelCustomFirmware(machineName: machineName, libraryRoot: libraryRoot) }
         }
+    }
+
+    /// Fallback for local ad-hoc / unsigned developer builds (`!isConfigured`)
+    /// where `SMJobBless` XPC cannot connect to a team-signed helper. Prompts
+    /// the user via macOS's standard administrator authorization dialog
+    /// (`osascript ... with administrator privileges`) to run the installed
+    /// bundle's `vphone-cli`, streaming output lines live into `onLine`.
+    private func runLocalAdminFirmware(
+        bundleVersion: String,
+        machineName: String,
+        libraryRoot: String,
+        arguments: [String],
+        onLine: @escaping @Sendable (String) -> Void,
+    ) async throws -> Int32 {
+        guard VPhoneLaunchpadNames.isCompatibleBundleVersion(bundleVersion) else {
+            throw VPhoneLaunchpadError("Core Bundle \(bundleVersion) 不受支持。")
+        }
+        guard VPhoneLaunchpadNames.isValidMachineName(machineName) else {
+            throw VPhoneLaunchpadError("无效的虚拟机名称：\(machineName)")
+        }
+        let executable = VPhoneLaunchpadBundleStore.executable(version: bundleVersion, named: "vphone-cli")
+        guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+            throw VPhoneLaunchpadError("未找到 Core Bundle \(bundleVersion) 中的 vphone-cli。")
+        }
+
+        let key = URL(fileURLWithPath: libraryRoot, isDirectory: true)
+            .appendingPathComponent(machineName)
+            .standardizedFileURL.resolvingSymlinksInPath().path
+        guard firmwareMachines.insert(key).inserted else {
+            throw VPhoneLaunchpadError(String(localized: "A CFW install or environment update is already running on this machine. Wait for it to finish, then try again."))
+        }
+        defer { firmwareMachines.remove(key) }
+
+        let machineDir = URL(fileURLWithPath: libraryRoot, isDirectory: true)
+            .appendingPathComponent(machineName, isDirectory: true).path
+        let uid = getuid()
+        let gid = getgid()
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+
+        return try await Task.detached(priority: .userInitiated) {
+            let fm = FileManager.default
+            let workDir = fm.temporaryDirectory.appendingPathComponent("vphone-cfw-\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: workDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            defer { try? fm.removeItem(at: workDir) }
+
+            let logURL = workDir.appendingPathComponent("output.log")
+            let rcURL = workDir.appendingPathComponent("exit.code")
+            fm.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o644])
+            fm.createFile(atPath: rcURL.path, contents: nil, attributes: [.posixPermissions: 0o644])
+
+            func shQuote(_ value: String) -> String {
+                "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            }
+
+            let argv = ([executable.path] + arguments).map(shQuote).joined(separator: " ")
+            let shellCmd = "cd \(shQuote(machineDir)) && SUDO_UID=\(uid) SUDO_GID=\(gid) HOME=\(shQuote(home)) \(argv) > \(shQuote(logURL.path)) 2>&1; rc=$?; printf '%d' \"$rc\" > \(shQuote(rcURL.path)); exit 0"
+            let escapedForAppleScript = shellCmd
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            let script = "do shell script \"\(escapedForAppleScript)\" with administrator privileges"
+
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            process.arguments = ["-e", script]
+            let errPipe = Pipe()
+            process.standardOutput = Pipe()
+            process.standardError = errPipe
+
+            let reader = try FileHandle(forReadingFrom: logURL)
+            defer { try? reader.close() }
+
+            try process.run()
+
+            var splitter = VPhoneLaunchpadLineSplitter()
+            while process.isRunning {
+                if Task.isCancelled {
+                    process.terminate()
+                    break
+                }
+                if let chunk = try? reader.readToEnd(), !chunk.isEmpty {
+                    splitter.feed(chunk, onLine)
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            process.waitUntilExit()
+            if let tail = try? reader.readToEnd(), !tail.isEmpty {
+                splitter.feed(tail, onLine)
+            }
+            splitter.flush(onLine)
+
+            if Task.isCancelled {
+                throw CancellationError()
+            }
+
+            if process.terminationStatus != 0 {
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                let errText = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                if errText.contains("-128") || errText.localizedCaseInsensitiveContains("cancel") {
+                    throw VPhoneLaunchpadError("已取消管理员密码授权。")
+                }
+                throw VPhoneLaunchpadError("管理员授权执行失败。", detail: errText.isEmpty ? nil : errText)
+            }
+
+            let rcText = (try? String(contentsOf: rcURL, encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let status = Int32(rcText) else {
+                throw VPhoneLaunchpadError("未能读取自定义固件安装退出状态。")
+            }
+            return status
+        }.value
     }
 
     // MARK: - XPC plumbing
