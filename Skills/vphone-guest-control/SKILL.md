@@ -42,6 +42,7 @@ install them as in [rpc-methods](references/rpc-methods.md#installing-an-app).
    | Install Launchpad or a bundle, host requirements, series matching | [references/install.md](references/install.md) |
    | An install step failed: "damaged", Developer Tools access turns off, several macOS installations, `zsh: killed`, not Apple silicon | [references/install-faq.md](references/install-faq.md) |
    | Create, start, stop, retry, update a machine, change its Core Bundle | [references/machines.md](references/machines.md) |
+   | Manage or drive **multiple** machines in parallel (Device Wall start/pause/tap/swipe/type/IPA/snapshots) | [references/device-wall.md](references/device-wall.md) |
    | Tap, swipe, key, screenshot, anything on `vphone.sock` | [references/guest-socket.md](references/guest-socket.md) |
    | Call a vphoned method: apps, files, logs, UI tree, processes | [references/rpc-methods.md](references/rpc-methods.md) |
    | Installing an IPA | [references/rpc-methods.md](references/rpc-methods.md#installing-an-app) |
@@ -61,18 +62,30 @@ HID contact fields, gesture-coupled IMU and continuous handheld idle IMU
 (`idle_imu: true`, `pacing: false`) are **enabled by default** and persisted
 across reboots (`/private/var/db/vphoned/human-input.json`). Ordinary `tap`,
 `swipe`, `double_tap`, `long_press`, `drag`, `type` and `ui.tap_element` calls
-(via `vphone.sock` or `guest rpc`) use the human engine automatically:
+(via `vphone.sock`, `guest rpc`, **or multi-machine `wall` commands**) use the
+human engine automatically:
 
-- **Scrolls and feeds:** pass `"profile":"flick"` (and omit `ms` / `seconds`
-  for Fitts's Law timing) to preserve natural release momentum; use
-  `"profile":"drag"` for sliders, pull-to-refresh or precise drags.
+- **Multi-machine control:** prefer `vphone-launchpad-cli wall ...`
+  (`wall tap`, `wall double-tap`, `wall long-press`, `wall swipe`, `wall type`,
+  `wall human-profile`, `wall start`, `wall pause`, `wall install-ipa`,
+  `wall snapshot-revert`) over manual shell loops. All `wall` input commands
+  default to `profile: "human"` with **no shared seed** so every VM generates
+  its own distinct natural curve, landing dispersion, micro-jitter and IMU
+  coupling; add `--stagger-ms <ms>` to randomly stagger start times across
+  devices. See [references/device-wall.md](references/device-wall.md).
+- **Scrolls and feeds:** pass `"profile":"flick"` (or `--profile flick` on
+  `wall swipe`, omitting `ms` / `seconds` for Fitts's Law timing) to preserve
+  natural release momentum; use `"profile":"drag"` for sliders, pull-to-refresh
+  or precise drags.
 - **Multi-step rhythm:** enable randomized inter-action pauses with
-  `guest send <name> '{"t":"human_profile","pacing":true}'` (or `"pace":true`
-  per call).
-- **Exact linear / deterministic input:** pass `"profile":"linear"` on a call,
-  or toggle globally with `{"t":"human_profile","enabled":false}` (persisted).
-  See [references/guest-socket.md](references/guest-socket.md) and
-  [references/rpc-methods.md](references/rpc-methods.md).
+  `guest send <name> '{"t":"human_profile","pacing":true}'` (or
+  `wall human-profile --all --pacing true`, or `"pace":true` per call).
+- **Exact linear / deterministic input:** pass `"profile":"linear"` (or
+  `--profile linear` on `wall` commands), or toggle globally with
+  `{"t":"human_profile","enabled":false}` (persisted).
+  See [references/guest-socket.md](references/guest-socket.md),
+  [references/rpc-methods.md](references/rpc-methods.md) and
+  [references/device-wall.md](references/device-wall.md).
 
 ## Output and errors
 
