@@ -145,6 +145,76 @@ void vp_hid_touch2(int phase, double x1, double y1, double x2, double y2);
 /// Phase and coordinates as for vp_hid_touch2.
 void vp_hid_touch_edge(int phase, double x, double y, int edge);
 
+/// Captured baseline of the guest's virtual motion providers (used by coupled
+/// touch playback to superimpose transient handheld micro-motion without
+/// writing preferences or altering persisted overrides).
+typedef struct {
+    bool attitude_enabled;
+    double roll;
+    double pitch;
+    double yaw;
+    bool gyro_enabled;
+    double gyro_x;
+    double gyro_y;
+    double gyro_z;
+    bool linear_enabled;
+    double accel_x;
+    double accel_y;
+    double accel_z;
+} VPMotionBaseline;
+
+typedef void (*vp_motion_capture_fn)(VPMotionBaseline * _Nonnull baseline);
+typedef void (*vp_motion_publish_fn)(const VPMotionBaseline * _Nonnull baseline,
+                                     double delta_roll, double delta_pitch, double delta_yaw,
+                                     double delta_gyro_x, double delta_gyro_y, double delta_gyro_z,
+                                     double delta_accel_x, double delta_accel_y, double delta_accel_z);
+typedef void (*vp_motion_restore_fn)(const VPMotionBaseline * _Nonnull baseline);
+
+void vp_hid_register_gyro_hooks(vp_motion_capture_fn _Nullable capture,
+                                vp_motion_publish_fn _Nullable publish,
+                                vp_motion_restore_fn _Nullable restore);
+void vp_hid_register_attitude_hooks(vp_motion_capture_fn _Nullable capture,
+                                    vp_motion_publish_fn _Nullable publish,
+                                    vp_motion_restore_fn _Nullable restore);
+
+/// One timed sample for `vp_hid_play_touch_samples`.
+/// `phase`: 0 = down, 1 = move, 3 = up, -1 = IMU-only recovery frame (no touch).
+typedef struct {
+    int32_t phase;
+    double x;
+    double y;
+    double offset_ms;
+    double major_radius;
+    double minor_radius;
+    double pressure;
+    double quality;
+    double density;
+    double irregularity;
+    double twist;
+    int32_t edge;
+    bool has_imu;
+    double roll_delta;
+    double pitch_delta;
+    double yaw_delta;
+    double gyro_x;
+    double gyro_y;
+    double gyro_z;
+    double accel_x;
+    double accel_y;
+    double accel_z;
+} VPTouchSample;
+
+/// Play a timed sequence of rich digitizer samples (and optional coupled IMU
+/// micro-motion) synchronously on vphoned's touch queue using `mach_wait_until`.
+/// Coordinates `x` and `y` are normalized 0..1 digitizer space (top-left origin).
+bool vp_hid_play_touch_samples(const VPTouchSample * _Nullable samples, size_t count, bool couple_imu);
+
+/// Enable or disable continuous handheld IMU idle micro-motion (breathing sway
+/// + MEMS noise floor around the resting attitude) so CoreMotion streams stay
+/// active without step jumps or zero-variance windows between gestures.
+void vp_hid_set_idle_imu(bool enabled, double base_roll, double base_pitch, double base_yaw);
+bool vp_hid_is_idle_imu_enabled(void);
+
 /// Turn the display on without pressing a button. False when
 /// SpringBoardServices has no SBSUndimScreen.
 bool vp_screen_undim(void);
@@ -244,6 +314,8 @@ char * _Null_unspecified vp_ls_unregister_system_app(const char * _Null_unspecif
 #ifdef __OBJC__
 /// Read-only HID service geometry and report descriptors; no event is sent.
 NSDictionary<NSString *, id> * _Nonnull vp_hid_input_devices(void);
+/// Build the HID user-device property dictionary for the virtual built-in touchscreen.
+NSDictionary<NSString *, id> * _Nonnull vp_touchscreen_properties(NSString * _Nullable serial);
 /// The configured radians/second and the injected HID provider's heartbeat.
 NSDictionary * _Null_unspecified vp_gyro_get(void);
 BOOL vp_gyro_set(double x, double y, double z, bool enabled);

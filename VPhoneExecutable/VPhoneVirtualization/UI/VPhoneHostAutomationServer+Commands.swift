@@ -41,6 +41,22 @@ extension VPhoneHostAutomationServer {
                 // put it on the Mac clipboard.
                 captureView?.clipboardSync?.adoptGuestClipboard()
 
+            case "human_profile":
+                var params = json
+                params.removeValue(forKey: "t")
+                params.removeValue(forKey: "screen")
+                params.removeValue(forKey: "delay")
+                let result: [String: Any]
+                do {
+                    result = try await connectedControl().rpcAfterQueuedInput("input.human_profile", params: params)
+                } catch let failure as VPhoneGuestControl.GuestRPCFailure {
+                    return Self.makeReply(ok: false, error: failure.message, guestError: failure.body)
+                }
+                if let enabled = result["enabled"] as? Bool {
+                    humanInputEnabled = enabled
+                }
+                return Self.makeReply(ok: true, result: result)
+
             case "rpc":
                 guard let method = json["method"] as? String, !method.isEmpty else {
                     return Self.makeReply(ok: false, error: "rpc requires method (a vphoned method such as input.key)")
@@ -54,6 +70,9 @@ extension VPhoneHostAutomationServer {
                 } catch let failure as VPhoneGuestControl.GuestRPCFailure {
                     // `error` stays the message older clients read.
                     return Self.makeReply(ok: false, error: failure.message, guestError: failure.body)
+                }
+                if method == "input.human_profile", let enabled = result["enabled"] as? Bool {
+                    humanInputEnabled = enabled
                 }
                 let wantRPCScreen = json["screen"] as? Bool ?? false
                 let image = wantRPCScreen ? await settledCompactScreenshot(delayMs: screenDelay) : nil

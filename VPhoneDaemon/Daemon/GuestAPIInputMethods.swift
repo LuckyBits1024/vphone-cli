@@ -11,6 +11,7 @@ enum InputMethod: String, GuestMethod {
     case inputSwipe = "input.swipe"
     case inputDrag = "input.drag"
     case inputTouchSequence = "input.touch_sequence"
+    case inputHumanProfile = "input.human_profile"
 
     var spec: MethodSpec {
         switch self {
@@ -26,41 +27,117 @@ enum InputMethod: String, GuestMethod {
                                                .optional("screen_off", .boolean)])
         case .inputKey: MethodSpec(.required("name", .string, "Key name such as return, tab, escape, space, up, home, or a letter a-z; modifiers combine as cmd+a"),
                                         summary: "Press and release one named keyboard key.", result: [.required("dispatched", .boolean), .required("key", .string)])
-        case .inputType: MethodSpec(.required("text", .string, "Text to type, 1 to 65536 bytes"),
-                                         .optional("delay_ms", .number, "Pause after each character in milliseconds", default: 30, min: 0, max: 1000),
-                                         summary: "Type text into the focused field one keystroke at a time.", result: [.required("method", .string), .required("sent", .integer)])
+        case .inputType:
+            MethodSpec(.required("text", .string, "Text to type, 1 to 65536 bytes"),
+                       .optional("delay_ms", .number, "Pause after each character in milliseconds", default: 30, min: 0, max: 1000),
+                       .optional("profile", .string, "Typing cadence: linear (fixed) or human (log-normal rhythm and pauses)", values: ["linear", "human"]),
+                       .optional("imu", .boolean, "Couple subtle thumb-typing IMU micro-impulses during human typing"),
+                       .optional("jitter", .number, "Typing rhythm variance scale factor, 0 to 2", min: 0, max: 2),
+                       .optional("pace", .boolean, "Apply randomized inter-action pacing delay before typing"),
+                       .optional("seed", .integer, "Optional PRNG seed for reproducible human typing replay"),
+                       summary: "Type text into the focused field one keystroke at a time.", result: [.required("method", .string), .required("sent", .integer)])
         case .inputPaste: MethodSpec(.required("text", .string, "Text to paste, 1 to 65536 bytes"),
                                           summary: "Send text to the focused field in one Unicode input event, without typing it key by key.", result: [.required("method", .string), .required("sent", .integer)])
-        case .inputTap: MethodSpec(.required("x", .number, "Screen x in points", min: 0), .required("y", .number, "Screen y in points", min: 0),
-                                       summary: "Tap the screen once at a point.", result: [.required("x", .number), .required("y", .number)])
+        case .inputTap:
+            MethodSpec(.required("x", .number, "Screen x in points, or 0 to 1 when normalized is true", min: 0),
+                       .required("y", .number, "Screen y in points, or 0 to 1 when normalized is true", min: 0),
+                       .optional("normalized", .boolean, "True reads x and y as 0 to 1 digitizer fractions; false reads screen points", default: false),
+                       .optional("profile", .string, "Tap style: linear or human (log-normal hold, micro-drift, rich HID)", values: ["linear", "human"]),
+                       .optional("hold_ms", .number, "Override human tap hold duration in milliseconds; omitted uses log-normal", min: 15, max: 5000),
+                       .optional("imu", .boolean, "Couple transient handheld IMU impulse during human tap"),
+                       .optional("jitter", .number, "Spatial dispersion and drift scale factor, 0 to 2", min: 0, max: 2),
+                       .optional("pace", .boolean, "Apply randomized inter-action pacing delay before the tap"),
+                       .optional("seed", .integer, "Optional PRNG seed for reproducible human gesture replay"),
+                       summary: "Tap the screen once at a point.", result: [.required("x", .number), .required("y", .number)])
         case .inputDoubleTap:
-            MethodSpec(.required("x", .number, "Screen x in points", min: 0),
-                       .required("y", .number, "Screen y in points", min: 0),
+            MethodSpec(.required("x", .number, "Screen x in points, or 0 to 1 when normalized is true", min: 0),
+                       .required("y", .number, "Screen y in points, or 0 to 1 when normalized is true", min: 0),
                        .optional("interval", .number, "Seconds between the two taps; above 0, at most 1", default: 0.1, max: 1),
+                       .optional("normalized", .boolean, "True reads x and y as 0 to 1 digitizer fractions; false reads screen points", default: false),
+                       .optional("profile", .string, "Double-tap style: linear or human (organic gap, scatter, rich HID)", values: ["linear", "human"]),
+                       .optional("imu", .boolean, "Couple transient handheld IMU impulses during human double tap"),
+                       .optional("jitter", .number, "Spatial scatter and timing variance scale factor, 0 to 2", min: 0, max: 2),
+                       .optional("pace", .boolean, "Apply randomized inter-action pacing delay before the double tap"),
+                       .optional("seed", .integer, "Optional PRNG seed for reproducible human gesture replay"),
                        summary: "Tap the screen twice quickly at a point.", result: [.required("x", .number), .required("y", .number)])
         case .inputLongPress:
-            MethodSpec(.required("x", .number, "Screen x in points", min: 0),
-                       .required("y", .number, "Screen y in points", min: 0),
+            MethodSpec(.required("x", .number, "Screen x in points, or 0 to 1 when normalized is true", min: 0),
+                       .required("y", .number, "Screen y in points, or 0 to 1 when normalized is true", min: 0),
                        .optional("seconds", .number, "How long to hold the touch in seconds; above 0, at most 60", default: 1, max: 60),
+                       .optional("normalized", .boolean, "True reads x and y as 0 to 1 digitizer fractions; false reads screen points", default: false),
+                       .optional("profile", .string, "Long-press style: linear or human (bounded tremor, contact breathing)", values: ["linear", "human"]),
+                       .optional("imu", .boolean, "Couple transient handheld IMU tilt and sway during human long press"),
+                       .optional("jitter", .number, "Bounded micro-tremor and landing scatter scale factor, 0 to 2", min: 0, max: 2),
+                       .optional("pace", .boolean, "Apply randomized inter-action pacing delay before the long press"),
+                       .optional("seed", .integer, "Optional PRNG seed for reproducible human gesture replay"),
                        summary: "Press and hold the screen at a point.", result: [.required("seconds", .number), .required("x", .number), .required("y", .number)])
         case .inputSwipe:
-            MethodSpec(.required("from", .array, "Start point as [x, y] in screen points"),
-                       .required("to", .array, "End point as [x, y] in screen points"),
+            MethodSpec(.required("from", .array, "Start point as [x, y] in screen points or normalized 0 to 1"),
+                       .required("to", .array, "End point as [x, y] in screen points or normalized 0 to 1"),
                        .optional("seconds", .number, "Swipe duration in seconds; above 0, at most 60", default: 0.3, max: 60),
-                       .optional("steps", .integer, "Number of intermediate touch moves", default: 20, min: 1, max: 2000),
+                       .optional("steps", .integer, "Number of intermediate touch moves in linear mode", default: 20, min: 1, max: 2000),
+                       .optional("normalized", .boolean, "True reads from and to as 0 to 1 digitizer fractions; false reads screen points", default: false),
+                       .optional("profile", .string, "Trajectory profile: linear, human, flick or drag", values: ["linear", "human", "flick", "drag"]),
+                       .optional("handedness", .string, "Thumb arc and handheld torque handedness bias", values: ["right", "left"]),
+                       .optional("sample_hz", .integer, "Digitizer sampling frequency in Hz: 60 or 120", min: 60, max: 120),
+                       .optional("imu", .boolean, "Couple transient handheld IMU micro-motion during the swipe"),
+                       .optional("jitter", .number, "Spatial dispersion and micro-tremor scale factor, 0 to 2", min: 0, max: 2),
+                       .optional("edge", .integer, "Edge bitmask: 1 top, 2 bottom, 4 right, 8 left", min: 0, max: 15),
+                       .optional("pace", .boolean, "Apply randomized inter-action pacing delay before the swipe"),
+                       .optional("seed", .integer, "Optional PRNG seed for reproducible human gesture replay"),
                        summary: "Swipe from one screen point to another.", result: [.required("from", .array), .required("to", .array)])
         case .inputDrag:
             MethodSpec(.required("points", .array, "Path of 2 to 1000 [x, y] pairs in screen points"),
                        .optional("seconds", .number, "Duration of the drag in seconds; above 0, at most 60", default: 0.5, max: 60),
                        .optional("hold", .number, "Seconds to hold at the first point before moving, 0 to 60", default: 0.5, min: 0, max: 60),
                        .optional("steps", .integer, "Touch moves in total; at least one per segment, at most 2000", default: 20, min: 1, max: 2000),
+                       .optional("profile", .string, "Drag profile: linear or human", values: ["linear", "human"]),
+                       .optional("handedness", .string, "Thumb arc and handheld torque handedness bias", values: ["right", "left"]),
+                       .optional("sample_hz", .integer, "Digitizer sampling frequency in Hz: 60 or 120", min: 60, max: 120),
+                       .optional("imu", .boolean, "Couple transient handheld IMU micro-motion during the drag"),
+                       .optional("jitter", .number, "Waypoint dispersion and micro-tremor scale factor, 0 to 2", min: 0, max: 2),
+                       .optional("pace", .boolean, "Apply randomized inter-action pacing delay before the drag"),
+                       .optional("seed", .integer, "Optional PRNG seed for reproducible human gesture replay"),
                        summary: "Press at the first point and drag through the given points, as when moving an icon.", result: [.required("count", .integer), .required("points", .integer)])
-        case .inputTouchSequence: MethodSpec(.required("events", .array, "1 to 10000 objects with phase (down, move or up), x, y and optional delay_ms (0 to 60000), waited after the event"),
-                                                  .optional("normalized", .boolean, "True reads x and y as 0 to 1 fractions of the screen; false reads screen points", default: true),
-                                                  summary: "Play a scripted multi-event touch sequence for custom gestures. A tap needs its delay_ms on the down event.", result: [.required("duration_ms", .integer),
-                                                      .required("events", .integer),
-                                                      .required("finger_down", .boolean),
-                                                      .required("normalized", .boolean)])
+        case .inputTouchSequence:
+            MethodSpec(.required("events", .array, "1 to 10000 objects with phase, x, y and optional delay_ms (waited after event), radius, pressure, edge"),
+                       .optional("normalized", .boolean, "True reads x and y as 0 to 1 fractions of the screen; false reads screen points", default: true),
+                       .optional("native", .boolean, "Play through vphoned native mach_wait_until injector with rich digitizer fields", default: false),
+                       .optional("imu", .boolean, "Couple per-event IMU deltas when present during native playback", default: false),
+                       summary: "Play a scripted multi-event touch sequence for custom gestures. A tap needs its delay_ms on the down event.", result: [.required("duration_ms", .integer),
+                           .required("events", .integer),
+                           .required("finger_down", .boolean),
+                           .required("normalized", .boolean)])
+        case .inputHumanProfile:
+            MethodSpec(.optional("enabled", .boolean, "Enable human-like kinematics, tap jitter and rich HID touch by default"),
+                       .optional("swipe_profile", .string, "Default human swipe profile: human, flick or drag", values: ["human", "flick", "drag"]),
+                       .optional("handedness", .string, "Default handedness bias for thumb arc and IMU torque", values: ["right", "left"]),
+                       .optional("sample_hz", .integer, "Default touch sampling rate in Hz: 60 or 120", min: 60, max: 120),
+                       .optional("imu", .boolean, "Couple handheld IMU micro-motion during human gestures"),
+                       .optional("idle_imu", .boolean, "Keep continuous handheld IMU breathing sway and noise floor between gestures"),
+                       .optional("base_roll", .number, "Resting handheld roll angle in degrees for idle IMU, -180 to 180", min: -180, max: 180),
+                       .optional("base_pitch", .number, "Resting handheld pitch angle in degrees for idle IMU, -90 to 90", min: -90, max: 90),
+                       .optional("base_yaw", .number, "Resting handheld yaw angle in degrees for idle IMU, -180 to 180", min: -180, max: 180),
+                       .optional("jitter", .number, "Default spatial dispersion and tremor scale factor, 0 to 2", min: 0, max: 2),
+                       .optional("pacing", .boolean, "Enforce randomized inter-action pacing between consecutive gestures"),
+                       .optional("min_interval_ms", .number, "Minimum inter-action pacing interval in milliseconds", min: 0, max: 30000),
+                       .optional("max_interval_ms", .number, "Maximum inter-action pacing interval in milliseconds", min: 0, max: 60000),
+                       .optional("pause_probability", .number, "Probability of a longer reading pause between actions, 0 to 0.5", min: 0, max: 0.5),
+                       summary: "Read or configure default human-like touch kinematics, IMU coupling and inter-action pacing.",
+                       result: [.required("base_pitch", .number),
+                                .required("base_roll", .number),
+                                .required("base_yaw", .number),
+                                .required("enabled", .boolean),
+                                .required("handedness", .string),
+                                .required("idle_imu", .boolean),
+                                .required("imu", .boolean),
+                                .required("jitter", .number),
+                                .required("max_interval_ms", .number),
+                                .required("min_interval_ms", .number),
+                                .required("pacing", .boolean),
+                                .required("pause_probability", .number),
+                                .required("sample_hz", .integer),
+                                .required("swipe_profile", .string)])
         }
     }
 }

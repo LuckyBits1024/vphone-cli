@@ -27,8 +27,9 @@ import VPhoneCoreKit
 ///   {"t":"screenshot","path":"/tmp/shot.png"}   → save to explicit path (lossless PNG from the display when upright
 ///                                                 and full-panel; JPEG/PNG fallback otherwise)
 ///   {"t":"screenshot","format":"png"}           → save PNG to Desktop (lossless when upright and full-panel)
-///   {"t":"tap","x":645,"y":1398}                → tap at pixel coordinates
-///   {"t":"swipe","x1":645,"y1":2600,"x2":645,"y2":1400,"ms":300}  → swipe
+///   {"t":"tap","x":645,"y":1398}                → tap at pixel coordinates (optional "profile":"human", "hold_ms", "imu", "jitter", "pace", "seed")
+///   {"t":"swipe","x1":645,"y1":2600,"x2":645,"y2":1400,"ms":300}  → swipe (optional "profile":"human"|"flick"|"drag"|"linear", "handedness", "sample_hz", "imu", "jitter", "edge", "pace", "seed")
+///   {"t":"human_profile","enabled":true,...}    → read or configure guest human touch kinematics, IMU coupling and pacing
 ///   {"t":"key","name":"home"}                   → hardware key (home/power/volup/voldown)
 ///   {"t":"key","name":"cmd+v"}                  → any other name goes to vphoned `input.key`
 ///   {"t":"hostkey","keys":"ctrl+space"}         → the same key events a Mac keyboard gives the VM; "hold":ms keeps it down
@@ -142,6 +143,11 @@ class VPhoneHostAutomationServer {
     var screenWidth: Int = 1290
     var screenHeight: Int = 2796
 
+    /// Mirrored from guest `input.human_profile`: when true, socket `tap` and
+    /// `swipe` route directly to vphoned's native human gesture engine unless
+    /// a request explicitly passes `"profile":"linear"`.
+    var humanInputEnabled: Bool = false
+
     /// Compact screenshot scale factor (1/3 = 430x932).
     static let compactScale = 3
 
@@ -192,7 +198,7 @@ class VPhoneHostAutomationServer {
                 guard let x = json["x"] as? Double, let y = json["y"] as? Double else {
                     return Self.reply(ok: false, error: "tap requires x and y (pixel coordinates)")
                 }
-                try await tap(x: x, y: y)
+                try await tap(x: x, y: y, options: json)
 
             case "swipe":
                 guard let x1 = json["x1"] as? Double, let y1 = json["y1"] as? Double,
@@ -200,7 +206,7 @@ class VPhoneHostAutomationServer {
                 else {
                     return Self.reply(ok: false, error: "swipe requires x1, y1, x2, y2")
                 }
-                try await swipe(x1: x1, y1: y1, x2: x2, y2: y2, durationMs: json["ms"] as? Int ?? 300)
+                try await swipe(x1: x1, y1: y1, x2: x2, y2: y2, durationMs: json["ms"] as? Int, options: json)
 
             case "ping":
                 try await connectedControl().sendPing()
@@ -237,9 +243,29 @@ class VPhoneHostAutomationServer {
 
     // MARK: - Touch
 
-    private func tap(x: Double, y: Double) async throws {
+    private func tap(x: Double, y: Double, options: [String: Any] = [:]) async throws {
         let geometry = try await automationInputGeometry()
         let panelPoint = geometry.panelPoint(fromScreenshot: CGPoint(x: x, y: y))
+        let requestedProfile = options["profile"] as? String
+        let explicitHuman = (options["human"] as? Bool) == true
+            || (requestedProfile != nil && requestedProfile != "linear")
+            || options["hold_ms"] != nil || options["imu"] != nil
+            || options["jitter"] != nil || options["pace"] != nil || options["seed"] != nil
+        let useGuestHuman = explicitHuman || (humanInputEnabled && requestedProfile != "linear")
+        if useGuestHuman, let control, control.isConnected {
+            let point = normalizedPoint(pixelX: panelPoint.x, pixelY: panelPoint.y, panel: geometry.panel)
+            var params: [String: Any] = ["x": point.x, "y": point.y, "normalized": true]
+            if let requestedProfile {
+                params["profile"] = requestedProfile
+            } else if explicitHuman {
+                params["profile"] = "human"
+            }
+            for key in ["hold_ms", "imu", "jitter", "pace", "seed"] {
+                if let value = options[key] { params[key] = value }
+            }
+            _ = try await control.rpcAfterQueuedInput("input.tap", params: params)
+            return
+        }
         if let view = windowedView {
             view.injectTap(pixelX: panelPoint.x, pixelY: panelPoint.y, screenWidth: Int(geometry.panel.width), screenHeight: Int(geometry.panel.height))
             return
@@ -252,10 +278,53 @@ class VPhoneHostAutomationServer {
     }
 
     /// Returns once the swipe has finished, in either mode.
-    private func swipe(x1: Double, y1: Double, x2: Double, y2: Double, durationMs: Int) async throws {
+    private func swipe(
+        x1: Double,
+        y1: Double,
+        x2: Double,
+        y2: Double,
+        durationMs: Int?,
+        options: [String: Any] = [:],
+    ) async throws {
         let geometry = try await automationInputGeometry()
         let first = geometry.panelPoint(fromScreenshot: CGPoint(x: x1, y: y1))
         let last = geometry.panelPoint(fromScreenshot: CGPoint(x: x2, y: y2))
+        let requestedProfile = options["profile"] as? String
+        let explicitHuman = (options["human"] as? Bool) == true
+            || (requestedProfile != nil && requestedProfile != "linear")
+            || options["handedness"] != nil || options["sample_hz"] != nil
+            || options["imu"] != nil || options["jitter"] != nil
+            || options["edge"] != nil || options["pace"] != nil || options["seed"] != nil
+        let useGuestHuman = explicitHuman || (humanInputEnabled && requestedProfile != "linear")
+        let useGuestHeadlessNative = windowedView == nil
+            && (control?.guestCapabilities.contains("human_input") == true)
+        if (useGuestHuman || useGuestHeadlessNative), let control, control.isConnected {
+            let start = normalizedPoint(pixelX: first.x, pixelY: first.y, panel: geometry.panel)
+            let end = normalizedPoint(pixelX: last.x, pixelY: last.y, panel: geometry.panel)
+            var params: [String: Any] = [
+                "from": [start.x, start.y],
+                "to": [end.x, end.y],
+                "normalized": true,
+            ]
+            if let durationMs, durationMs > 0 {
+                params["seconds"] = Double(durationMs) / 1000.0
+            } else if !useGuestHuman {
+                params["seconds"] = Double(durationMs ?? 300) / 1000.0
+            }
+            if let requestedProfile {
+                params["profile"] = requestedProfile
+            } else if explicitHuman {
+                params["profile"] = "human"
+            } else if !useGuestHuman {
+                params["profile"] = "linear"
+            }
+            for key in ["handedness", "sample_hz", "imu", "jitter", "edge", "pace", "seed", "steps"] {
+                if let value = options[key] { params[key] = value }
+            }
+            _ = try await control.rpcAfterQueuedInput("input.swipe", params: params)
+            return
+        }
+        let resolvedMs = durationMs ?? 300
         if let view = windowedView {
             view.injectSwipe(
                 fromX: first.x,
@@ -264,17 +333,17 @@ class VPhoneHostAutomationServer {
                 toY: last.y,
                 screenWidth: Int(geometry.panel.width),
                 screenHeight: Int(geometry.panel.height),
-                durationMs: durationMs,
+                durationMs: resolvedMs,
             )
-            try? await Task.sleep(for: .milliseconds(durationMs))
+            try? await Task.sleep(for: .milliseconds(resolvedMs))
             return
         }
         let control = try touchControl()
         let start = normalizedPoint(pixelX: first.x, pixelY: first.y, panel: geometry.panel)
         let end = normalizedPoint(pixelX: last.x, pixelY: last.y, panel: geometry.panel)
         // Same step count and spacing as `injectSwipe`.
-        let steps = max(10, durationMs / 16)
-        let stepInterval = Double(durationMs) / Double(steps)
+        let steps = max(10, resolvedMs / 16)
+        let stepInterval = Double(resolvedMs) / Double(steps)
 
         control.sendTouch(phase: 0, x: start.x, y: start.y)
         for i in 1 ... steps {

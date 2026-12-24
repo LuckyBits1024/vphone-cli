@@ -49,19 +49,24 @@ import ImageIO
     var modes: [String: Any] = [:]
     var metrics: [String: Any] = [:]
     var isConnected = true
+    var guestCapabilities: Set<String> = []
     var jpegData: Data
     var orientation = VPhoneDisplayOrientation.portrait
     var onScreenshotJPEG: (() -> Void)?
+    var recordedRPCs: [(method: String, params: [String: Any])] = []
 
     init(jpegData: Data) {
         self.jpegData = jpegData
     }
 
-    func rpcAfterQueuedInput(_ method: String) async throws -> [String: Any] {
+    func rpcAfterQueuedInput(_ method: String, params: [String: Any] = [:]) async throws -> [String: Any] {
         switch method {
-        case "display.orientation": ["degrees": orientation.rawValue]
-        case "display.metrics": metrics
-        case "display.modes": modes
+        case "display.orientation": return ["degrees": orientation.rawValue]
+        case "display.metrics": return metrics
+        case "display.modes": return modes
+        case "input.tap", "input.swipe":
+            recordedRPCs.append((method, params))
+            return [:]
         default: throw CocoaError(.featureUnsupported)
         }
     }
@@ -90,6 +95,7 @@ import ImageIO
     static let compactScale = 3
     let screenWidth: Int
     let screenHeight: Int
+    var humanInputEnabled = false
     let control: FixtureControl?
     var windowedView: FixtureView?
     var virtualMachine: FixtureVirtualMachine?

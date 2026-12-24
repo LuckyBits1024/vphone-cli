@@ -297,6 +297,7 @@ final class GuestHyperTextHandler: ChannelInboundHandler, RemovableChannelHandle
         case (.POST, "/v1/bootstrap/firmware"): "bootstrap.firmware"
         case (.POST, "/v1/input/touch"): "input.touch"
         case (.POST, "/v1/input/touch2"): "input.touch2"
+        case (.GET, "/v1/input/human-profile"), (.POST, "/v1/input/human-profile"): "input.human_profile"
         case (.POST, "/v1/input/pointer"): "input.pointer"
         case (.POST, "/v1/input/scroll"): "input.scroll"
         case (.POST, "/v1/input/hid"): "input.hid"

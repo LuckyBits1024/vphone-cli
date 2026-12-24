@@ -112,9 +112,48 @@ BOOL vp_gyro_set(double x, double y, double z, bool enabled) {
     return VPhoneGyroscopePublish(state, YES);
 }
 
+static void gyro_capture_baseline(VPMotionBaseline *baseline) {
+    pthread_mutex_lock(&g_gyro_lock);
+    ensureGyroLoadedLocked();
+    VPhoneGyroscopeState state = g_gyro_cached;
+    pthread_mutex_unlock(&g_gyro_lock);
+    baseline->gyro_enabled = state.enabled ? true : false;
+    baseline->gyro_x = state.x;
+    baseline->gyro_y = state.y;
+    baseline->gyro_z = state.z;
+}
+
+static void gyro_publish_transient(const VPMotionBaseline *baseline,
+                                   double d_roll, double d_pitch, double d_yaw,
+                                   double d_gx, double d_gy, double d_gz,
+                                   double d_ax, double d_ay, double d_az) {
+    (void)d_roll; (void)d_pitch; (void)d_yaw;
+    (void)d_ax; (void)d_ay; (void)d_az;
+    double bx = baseline->gyro_enabled ? baseline->gyro_x : 0.0;
+    double by = baseline->gyro_enabled ? baseline->gyro_y : 0.0;
+    double bz = baseline->gyro_enabled ? baseline->gyro_z : 0.0;
+    VPhoneGyroscopeState transient = {
+        YES,
+        fmax(-1000.0, fmin(1000.0, bx + d_gx)),
+        fmax(-1000.0, fmin(1000.0, by + d_gy)),
+        fmax(-1000.0, fmin(1000.0, bz + d_gz)),
+    };
+    VPhoneGyroscopePublish(transient, YES);
+}
+
+static void gyro_restore_baseline(const VPMotionBaseline *baseline) {
+    (void)baseline;
+    pthread_mutex_lock(&g_gyro_lock);
+    ensureGyroLoadedLocked();
+    VPhoneGyroscopeState current = g_gyro_cached;
+    pthread_mutex_unlock(&g_gyro_lock);
+    VPhoneGyroscopePublish(current, YES);
+}
+
 // Re-seed notifyd after boot/daemon restart before any host editor is opened.
 __attribute__((constructor)) static void VPhoneGyroscopeInitialize(void) {
     @autoreleasepool {
+        vp_hid_register_gyro_hooks(gyro_capture_baseline, gyro_publish_transient, gyro_restore_baseline);
         pthread_mutex_lock(&g_gyro_lock);
         ensureGyroLoadedLocked();
         VPhoneGyroscopeState state = g_gyro_cached;

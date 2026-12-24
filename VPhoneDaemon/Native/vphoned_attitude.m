@@ -195,9 +195,67 @@ BOOL vp_attitude_set(double roll, double pitch, double yaw, bool enabled) {
     return VPhoneAttitudePublish(state, YES);
 }
 
+static void attitude_capture_baseline(VPMotionBaseline *baseline) {
+    pthread_mutex_lock(&g_attitude_lock);
+    ensureAttitudeLoadedLocked();
+    VPhoneAttitudeState att = g_attitude_cached;
+    VPhoneGyroscopeState lin = g_linear_cached;
+    pthread_mutex_unlock(&g_attitude_lock);
+    baseline->attitude_enabled = att.enabled ? true : false;
+    baseline->roll = att.roll;
+    baseline->pitch = att.pitch;
+    baseline->yaw = att.yaw;
+    baseline->linear_enabled = lin.enabled ? true : false;
+    baseline->accel_x = lin.x;
+    baseline->accel_y = lin.y;
+    baseline->accel_z = lin.z;
+}
+
+static void attitude_publish_transient(const VPMotionBaseline *baseline,
+                                       double d_roll, double d_pitch, double d_yaw,
+                                       double d_gx, double d_gy, double d_gz,
+                                       double d_ax, double d_ay, double d_az) {
+    (void)d_gx; (void)d_gy; (void)d_gz;
+    // When no explicit pose is active, use a natural handheld portrait tilt
+    // (~52 deg pitch toward the viewer) so CoreMotion gravity stays realistic.
+    double base_roll = baseline->attitude_enabled ? baseline->roll : 0.0;
+    double base_pitch = baseline->attitude_enabled ? baseline->pitch : 52.0;
+    double base_yaw = baseline->attitude_enabled ? baseline->yaw : 0.0;
+    VPhoneAttitudeState att = {
+        YES,
+        fmax(-180.0, fmin(180.0, base_roll + d_roll)),
+        fmax(-90.0, fmin(90.0, base_pitch + d_pitch)),
+        fmax(-180.0, fmin(180.0, base_yaw + d_yaw)),
+    };
+    VPhoneAttitudePublish(att, YES);
+
+    double bx = baseline->linear_enabled ? baseline->accel_x : 0.0;
+    double by = baseline->linear_enabled ? baseline->accel_y : 0.0;
+    double bz = baseline->linear_enabled ? baseline->accel_z : 0.0;
+    VPhoneGyroscopeState lin = {
+        YES,
+        fmax(-16.0, fmin(16.0, bx + d_ax)),
+        fmax(-16.0, fmin(16.0, by + d_ay)),
+        fmax(-16.0, fmin(16.0, bz + d_az)),
+    };
+    publishVector(false, lin, YES);
+}
+
+static void attitude_restore_baseline(const VPMotionBaseline *baseline) {
+    (void)baseline;
+    pthread_mutex_lock(&g_attitude_lock);
+    ensureAttitudeLoadedLocked();
+    VPhoneAttitudeState att = g_attitude_cached;
+    VPhoneGyroscopeState lin = g_linear_cached;
+    pthread_mutex_unlock(&g_attitude_lock);
+    VPhoneAttitudePublish(att, YES);
+    publishVector(false, lin, YES);
+}
+
 // Re-seed notifyd after boot/daemon restart before any host editor is opened.
 __attribute__((constructor)) static void VPhoneAttitudeInitialize(void) {
     @autoreleasepool {
+        vp_hid_register_attitude_hooks(attitude_capture_baseline, attitude_publish_transient, attitude_restore_baseline);
         pthread_mutex_lock(&g_attitude_lock);
         ensureAttitudeLoadedLocked();
         VPhoneAttitudeState att = g_attitude_cached;

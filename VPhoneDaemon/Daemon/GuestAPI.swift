@@ -68,6 +68,7 @@ enum GuestAPI {
         "touch",
         "touch2",
         "touch_edge",
+        "human_input",
         "hid",
         "apps",
         "ota_system_apps",

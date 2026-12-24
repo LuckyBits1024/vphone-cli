@@ -460,7 +460,38 @@
             view.inputPanelSize = nil
             let swipe = await response(["t": "swipe", "x1": 100.0, "y1": 200.0, "x2": 1400.0, "y2": 600.0, "ms": 0])
             precondition(swipe["ok"] as? Bool == true && view.swipePoints == [start, end] && view.inputPanelSize == panelSize)
+
+            // Human profile routes tap and swipe as single normalized RPCs to vphoned,
+            // bypassing per-step host dispatch and openTouch coalescing.
+            control.recordedRPCs = []
+            let humanSwipe = await response([
+                "t": "swipe", "x1": 100.0, "y1": 200.0, "x2": 1400.0, "y2": 600.0,
+                "profile": "flick", "imu": true, "sample_hz": 120,
+            ])
+            precondition(humanSwipe["ok"] as? Bool == true && control.recordedRPCs.count == 1)
+            precondition(control.recordedRPCs[0].method == "input.swipe")
+            precondition(control.recordedRPCs[0].params["normalized"] as? Bool == true)
+            precondition(control.recordedRPCs[0].params["profile"] as? String == "flick")
+            precondition(control.recordedRPCs[0].params["seconds"] == nil, "omitted ms should let vphoned compute Fitts duration")
+            let normFrom = control.recordedRPCs[0].params["from"] as! [Double]
+            let normTo = control.recordedRPCs[0].params["to"] as! [Double]
+            precondition(abs(normFrom[0] - Double(start.x / panelSize.width)) < 1e-9)
+            precondition(abs(normFrom[1] - Double(start.y / panelSize.height)) < 1e-9)
+            precondition(abs(normTo[0] - Double(end.x / panelSize.width)) < 1e-9)
+            precondition(abs(normTo[1] - Double(end.y / panelSize.height)) < 1e-9)
+
+            let humanTap = await response(["t": "tap", "x": 100.0, "y": 200.0, "profile": "human", "imu": true])
+            precondition(humanTap["ok"] as? Bool == true && control.recordedRPCs.count == 2)
+            precondition(control.recordedRPCs[1].method == "input.tap")
+            precondition(control.recordedRPCs[1].params["normalized"] as? Bool == true)
+            precondition(control.recordedRPCs[1].params["profile"] as? String == "human")
         }
+        server.humanInputEnabled = true
+        control.recordedRPCs = []
+        let defaultHumanSwipe = await response(["t": "swipe", "x1": 100.0, "y1": 200.0, "x2": 1400.0, "y2": 600.0])
+        precondition(defaultHumanSwipe["ok"] as? Bool == true && control.recordedRPCs.count == 1)
+        precondition(control.recordedRPCs[0].method == "input.swipe")
+        server.humanInputEnabled = false
         server.windowedView = nil
 
         // 10. Input validation and disconnected guest errors.

@@ -27,8 +27,9 @@ not there yet.
 | --- | --- |
 | `{"t":"ping"}` | Checks that vphoned answers |
 | `{"t":"screenshot","path":"/abs/shot.png"}` | Full-resolution capture to `path` (PNG or JPEG by `format` or extension; Desktop if `path` is omitted; `"save":false` skips writing a file; conflicting `format`/extension fails). Saved files are written atomically |
-| `{"t":"tap","x":645,"y":1398}` | Tap |
-| `{"t":"swipe","x1":645,"y1":2600,"x2":645,"y2":1400,"ms":300}` | Swipe; `ms` defaults to 300 |
+| `{"t":"tap","x":645,"y":1398}` | Tap (optional `"profile":"human"`, `"hold_ms"`, `"imu"`, `"jitter"`, `"pace"`, `"seed"`) |
+| `{"t":"swipe","x1":645,"y1":2600,"x2":645,"y2":1400,"ms":300}` | Swipe; `ms` defaults to 300 in linear mode, or Fitts's Law when `"profile":"human"|"flick"|"drag"` is set (optional `"handedness"`, `"sample_hz"`, `"imu"`, `"jitter"`, `"edge"`, `"pace"`, `"seed"`) |
+| `{"t":"human_profile","enabled":true,"swipe_profile":"flick","imu":true,"idle_imu":true,"pacing":true}` | Read or configure default guest human-input kinematics, continuous handheld idle IMU baseline/micro-noise, IMU gesture coupling and inter-action pacing; when enabled, `tap`, `swipe`, `double_tap`, `long_press`, `drag` and `type` use the human engine |
 | `{"t":"key","name":"home"}` | `home`, `power`, `volup`, `voldown`, `side` (an Apple Watch's side button, consumer 0x95) are hardware HID keys. Any other name (`return`, `cmd+v`) goes to vphoned `input.key` |
 | `{"t":"type","text":"Hello"}` | Sets the **guest clipboard**; it does not type |
 | `{"t":"rpc","method":"<vphoned method>","params":{…}}` | Calls any vphoned method; see [rpc-methods](rpc-methods.md) |

@@ -1,6 +1,9 @@
 #import "Include/VphonedNative.h"
 
 #include <dlfcn.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 // backboardd routes the digitizer events vphoned injects (vphoned_touch.m)
@@ -30,9 +33,84 @@ static const uint8_t touchscreenDescriptor[] = {
     0x75, 0x08, 0x95, 0x01, 0x81, 0x02, 0xc0,       // Contact count.
 };
 
+static uint64_t fnv1a_mix(uint64_t hash, const void *bytes, size_t length) {
+    const uint8_t *p = (const uint8_t *)bytes;
+    for (size_t i = 0; i < length; i++) {
+        hash ^= (uint64_t)p[i];
+        hash *= 0x100000001b3ULL;
+    }
+    return hash;
+}
+
+/// Derive a stable, hardware-like embedded multitouch module serial from device
+/// tree identity (unique-chip-id / chip-id) or hw.model instead of exposing PID.
+static NSString *default_touchscreen_serial(void *ioKit) {
+    uint64_t hash = 0xcbf29ce484222325ULL;
+    bool seeded = false;
+
+    if (ioKit) {
+        typedef uint32_t vp_io_entry_t;
+        vp_io_entry_t (*entryFromPath)(uint32_t, const char *) = dlsym(ioKit, "IORegistryEntryFromPath");
+        CFTypeRef (*createProp)(vp_io_entry_t, CFStringRef, CFAllocatorRef, uint32_t) =
+            dlsym(ioKit, "IORegistryEntryCreateCFProperty");
+        int (*releaseObj)(vp_io_entry_t) = dlsym(ioKit, "IOObjectRelease");
+        if (entryFromPath && createProp && releaseObj) {
+            vp_io_entry_t chosen = entryFromPath(0, "IODeviceTree:/chosen");
+            if (chosen) {
+                CFStringRef keys[2] = {CFSTR("unique-chip-id"), CFSTR("chip-id")};
+                for (size_t i = 0; i < 2; i++) {
+                    CFTypeRef val = createProp(chosen, keys[i], kCFAllocatorDefault, 0);
+                    if (val) {
+                        if (CFGetTypeID(val) == CFDataGetTypeID()) {
+                            CFIndex len = CFDataGetLength((CFDataRef)val);
+                            if (len > 0) {
+                                hash = fnv1a_mix(hash, CFDataGetBytePtr((CFDataRef)val), (size_t)len);
+                                seeded = true;
+                            }
+                        }
+                        CFRelease(val);
+                    }
+                }
+                releaseObj(chosen);
+            }
+        }
+    }
+
+    if (!seeded) {
+        char model[128] = {0};
+        size_t len = sizeof(model) - 1;
+        if (sysctlbyname("hw.model", model, &len, NULL, 0) == 0 && model[0]) {
+            hash = fnv1a_mix(hash, model, strlen(model));
+        }
+        static const char salt[] = "AppleEmbeddedMultitouchSPI";
+        hash = fnv1a_mix(hash, salt, sizeof(salt) - 1);
+    }
+
+    uint64_t suffix = hash & 0xffffffffffffULL;
+    return [NSString stringWithFormat:@"MT%012llX", (unsigned long long)suffix];
+}
+
+NSDictionary<NSString *, id> *vp_touchscreen_properties(NSString * _Nullable serial) {
+    NSString *resolvedSerial = (serial && serial.length > 0) ? serial : default_touchscreen_serial(NULL);
+    return @{
+        @"ReportDescriptor": [NSData dataWithBytes:touchscreenDescriptor length:sizeof(touchscreenDescriptor)],
+        @"VendorID": @0x05ac,
+        @"ProductID": @0x0322,
+        @"VersionNumber": @0x0100,
+        @"Manufacturer": @"Apple Inc.",
+        @"Product": @"Apple Embedded Multitouch",
+        @"SerialNumber": resolvedSerial,
+        @"Transport": @"SPI",
+        @"PrimaryUsagePage": @13,
+        @"PrimaryUsage": @4,
+        @"Built-In": @YES,
+        @"DisplayIntegrated": @YES,
+    };
+}
+
 /// Registers the touchscreen unless the guest already has one (Digitizer
 /// page 13, usage 4), once per vphoned.
-static void register_touchscreen_once(NSString *product) {
+static void register_touchscreen_once(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         void *ioKit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
@@ -55,28 +133,21 @@ static void register_touchscreen_once(NSString *product) {
         if (services) CFRelease(services);
         CFRelease(client);
         if (alreadyPresent) return;
-        NSDictionary *properties = @{
-            @"ReportDescriptor": [NSData dataWithBytes:touchscreenDescriptor length:sizeof(touchscreenDescriptor)],
-            @"VendorID": @0x05ac, @"ProductID": @0x7651,
-            @"Product": product,
-            @"SerialNumber": [NSString stringWithFormat:@"%d", getpid()],
-            @"Transport": @"USB", @"PrimaryUsagePage": @13, @"PrimaryUsage": @4,
-            @"Built-In": @YES, @"DisplayIntegrated": @YES,
-        };
+        NSDictionary *properties = vp_touchscreen_properties(default_touchscreen_serial(ioKit));
         gTouchscreen = createDevice(kCFAllocatorDefault, (__bridge CFDictionaryRef)properties);
-        NSLog(@"vphoned: %@ %@", product, gTouchscreen ? @"registered" : @"unavailable");
+        NSLog(@"vphoned: built-in touchscreen %@", gTouchscreen ? @"registered" : @"unavailable");
     });
 }
 
 void vp_touchscreen_start(void) {
     // Which guests get one is `GuestRuntimePlatform.registersTouchscreen`: the
     // tvOS agent also runs on HomeView, which has one, unlike Apple TV and HomePod.
-    register_touchscreen_once(@"vphone touchscreen");
+    register_touchscreen_once();
 }
 
 void vp_ios16_touchscreen_start(void) {
     NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
     if (version.majorVersion != 16 || version.minorVersion != 6 ||
         access("/usr/lib/vphone-ios16-touchscreen", F_OK) != 0) return;
-    register_touchscreen_once(@"vphone iOS 16 lab touchscreen");
+    register_touchscreen_once();
 }

@@ -30,3 +30,69 @@ public func vp_icli_ax_element_at(_ pid: Int32, _ x: Double, _ y: Double) -> Str
     return IcliAXWitness.elementAtJSON
 }
 public func vp_hid_touch_edge(_ phase: Int32, _ x: Double, _ y: Double, _ edge: Int32) { LayoutWitness.edgeEvents += 1 }
+
+public struct VPTouchSample {
+    public var phase: Int32
+    public var x: Double
+    public var y: Double
+    public var offset_ms: Double
+    public var major_radius: Double
+    public var minor_radius: Double
+    public var pressure: Double
+    public var quality: Double
+    public var density: Double
+    public var irregularity: Double
+    public var twist: Double
+    public var edge: Int32
+    public var has_imu: Bool
+    public var roll_delta: Double
+    public var pitch_delta: Double
+    public var yaw_delta: Double
+    public var gyro_x: Double
+    public var gyro_y: Double
+    public var gyro_z: Double
+    public var accel_x: Double
+    public var accel_y: Double
+    public var accel_z: Double
+
+    public init(
+        phase: Int32, x: Double, y: Double, offset_ms: Double,
+        major_radius: Double, minor_radius: Double, pressure: Double, quality: Double,
+        density: Double, irregularity: Double, twist: Double, edge: Int32, has_imu: Bool,
+        roll_delta: Double, pitch_delta: Double, yaw_delta: Double,
+        gyro_x: Double, gyro_y: Double, gyro_z: Double,
+        accel_x: Double, accel_y: Double, accel_z: Double
+    ) {
+        self.phase = phase; self.x = x; self.y = y; self.offset_ms = offset_ms
+        self.major_radius = major_radius; self.minor_radius = minor_radius
+        self.pressure = pressure; self.quality = quality
+        self.density = density; self.irregularity = irregularity; self.twist = twist
+        self.edge = edge; self.has_imu = has_imu
+        self.roll_delta = roll_delta; self.pitch_delta = pitch_delta; self.yaw_delta = yaw_delta
+        self.gyro_x = gyro_x; self.gyro_y = gyro_y; self.gyro_z = gyro_z
+        self.accel_x = accel_x; self.accel_y = accel_y; self.accel_z = accel_z
+    }
+}
+
+public enum NativeTouchWitness {
+    nonisolated(unsafe) public static var playedBatches: [[VPTouchSample]] = []
+    nonisolated(unsafe) public static var lastCoupledIMU = false
+    nonisolated(unsafe) public static var idleIMUEnabled = false
+    nonisolated(unsafe) public static var idleBasePose: (roll: Double, pitch: Double, yaw: Double) = (0, 52, 0)
+}
+
+public func vp_hid_play_touch_samples(_ samples: UnsafePointer<VPTouchSample>?, _ count: Int, _ coupleIMU: Bool) -> Bool {
+    guard let samples, count > 0 else { return false }
+    NativeTouchWitness.playedBatches.append(Array(UnsafeBufferPointer(start: samples, count: count)))
+    NativeTouchWitness.lastCoupledIMU = coupleIMU
+    return true
+}
+
+public func vp_hid_set_idle_imu(_ enabled: Bool, _ baseRoll: Double, _ basePitch: Double, _ baseYaw: Double) {
+    NativeTouchWitness.idleIMUEnabled = enabled
+    NativeTouchWitness.idleBasePose = (baseRoll, basePitch, baseYaw)
+}
+
+public func vp_hid_is_idle_imu_enabled() -> Bool {
+    NativeTouchWitness.idleIMUEnabled
+}
